@@ -1,0 +1,146 @@
+# Produce separate post-route internal timing/Fmax estimates for the DMA and
+# IOMMU portions of the unified SoC.  Endpoints are restricted to registers
+# inside each named hierarchy, so CPU/UART/RAM paths are not included.
+
+set script_dir [file dirname [file normalize [info script]]]
+set root_dir   [file normalize [file join $script_dir ".."]]
+set xpr_file   [file join $root_dir "build/vivado/unified" \
+    "DMA_IOMMU_PicoRV32_Unified.xpr"]
+set report_dir [file join $root_dir "reports"]
+file mkdir $report_dir
+
+if {![file exists $xpr_file]} {
+    source [file join $script_dir "create_unified_project.tcl"]
+} elseif {[current_project -quiet] eq "" || \
+          [file normalize [get_property DIRECTORY [current_project]]] ne \
+          [file normalize [file dirname $xpr_file]]} {
+    catch {close_project}
+    open_project $xpr_file
+}
+
+set impl_status [get_property STATUS [get_runs impl_1]]
+set impl_refresh [get_property NEEDS_REFRESH [get_runs impl_1]]
+if {$impl_refresh || ![string match "*Complete*" $impl_status]} {
+    puts "Implementation is not current; running unified implementation first."
+    source [file join $script_dir "run_unified_implementation.tcl"]
+    # run_unified_implementation.tcl generates this report at its end.
+    return
+}
+open_run impl_1
+
+set clocks [get_clocks -quiet sys_clk]
+if {[llength $clocks] == 0} {
+    error "Clock sys_clk was not found in the implemented design."
+}
+set clock_period_ns [get_property PERIOD $clocks]
+
+proc collect_group_registers {patterns} {
+    set result ""
+    foreach pattern $patterns {
+        set found [get_cells -hier -quiet -filter \
+            "IS_SEQUENTIAL == 1 && NAME =~ $pattern"]
+        if {[llength $found] != 0} {
+            if {$result eq ""} {
+                set result $found
+            } else {
+                # Vivado 2025.1 represents this query result as a Tcl list;
+                # merge by object name instead of using add_to_collection.
+                set result [lsort -unique [concat $result $found]]
+            }
+        }
+    }
+    return $result
+}
+
+proc safe_path_property {path property fallback} {
+    if {[catch {set value [get_property $property $path]}]} {
+        return $fallback
+    }
+    if {$value eq ""} {
+        return $fallback
+    }
+    return $value
+}
+
+proc write_group_result {fd group_name scope_text regs period_ns rpt_path} {
+    puts $fd "------------------------------------------------------------"
+    puts $fd "CORE: $group_name"
+    puts $fd "Scope: $scope_text"
+    puts $fd "Sequential cells in scope: [llength $regs]"
+
+    if {[llength $regs] == 0} {
+        puts $fd "ERROR: no registers found for this hierarchy."
+        return
+    }
+
+    set path [get_timing_paths -quiet -from $regs -to $regs \
+        -delay_type max -max_paths 1 -nworst 1]
+    if {[llength $path] == 0} {
+        puts $fd "ERROR: no internal register-to-register timing path found."
+        return
+    }
+
+    set slack_ns [get_property SLACK $path]
+    set critical_period_ns [expr {$period_ns - $slack_ns}]
+    set fmax_mhz [expr {1000.0 / $critical_period_ns}]
+    set startpoint [safe_path_property $path STARTPOINT_PIN "not available"]
+    set endpoint [safe_path_property $path ENDPOINT_PIN "not available"]
+    set logic_levels [safe_path_property $path LOGIC_LEVELS "not available"]
+
+    puts $fd [format "Reference clock constraint : %.3f ns (%.3f MHz)" \
+        $period_ns [expr {1000.0/$period_ns}]]
+    puts $fd [format "Worst internal slack       : %.3f ns" $slack_ns]
+    puts $fd [format "Equivalent critical period : %.3f ns" $critical_period_ns]
+    puts $fd [format "Estimated isolated Fmax    : %.3f MHz" $fmax_mhz]
+    puts $fd "Logic levels               : $logic_levels"
+    puts $fd "Startpoint                 : $startpoint"
+    puts $fd "Endpoint                   : $endpoint"
+    puts $fd "Method: post-route register-to-register path constrained to this hierarchy."
+
+    report_timing -from $regs -to $regs -delay_type max \
+        -max_paths 20 -nworst 5 -file $rpt_path
+}
+
+# Full DMA core: scheduler, memory-to-memory engine, memory/stream engines,
+# internal AXI crossbar, and the top-level M2S byte counter.  IOMMU, CPU,
+# UART, system RAM, and shared system crossbar are deliberately excluded.
+set dma_patterns [list \
+    "*dma_iommu_inst/scheduler_inst/*" \
+    "*dma_iommu_inst/cdma_inst/*" \
+    "*dma_iommu_inst/dma_rd_inst/*" \
+    "*dma_iommu_inst/dma_wr_inst/*" \
+    "*dma_iommu_inst/crossbar_inst/*" \
+    "*dma_iommu_inst/m2s_bytes_remaining_q_reg*"]
+
+# IOMMU core includes the lookup pipeline, software page table, TLB,
+# permission/range/fault logic registers, counters, and nested pseudo-LRU.
+set iommu_patterns [list "*dma_iommu_inst/iommu_inst/*"]
+
+set dma_regs [collect_group_registers $dma_patterns]
+set iommu_regs [collect_group_registers $iommu_patterns]
+
+set summary_path [file join $report_dir "dma_iommu_separate_fmax.log"]
+set fd [open $summary_path w]
+puts $fd "SEPARATE DMA AND IOMMU FMAX REPORT"
+puts $fd "Design: unified PicoRV32 + DMA/IOMMU SoC"
+puts $fd "Device: [get_property PART [current_project]]"
+puts $fd "Important: these are post-route internal-path estimates in the full SoC physical context."
+puts $fd "They are not behavioral-simulation throughput measurements."
+
+write_group_result $fd "DMA CORE" \
+    "scheduler + axi_cdma + axi_dma_rd + axi_dma_wr + internal axi_crossbar" \
+    $dma_regs $clock_period_ns \
+    [file join $report_dir "dma_core_internal_timing.rpt"]
+
+write_group_result $fd "IOMMU CORE" \
+    "dma_iommu_tlb including Page Table, TLB and pseudo-LRU" \
+    $iommu_regs $clock_period_ns \
+    [file join $report_dir "iommu_core_internal_timing.rpt"]
+
+puts $fd "------------------------------------------------------------"
+puts $fd "END OF SEPARATE FMAX REPORT"
+close $fd
+
+puts "Created $summary_path"
+puts "Created [file join $report_dir dma_core_internal_timing.rpt]"
+puts "Created [file join $report_dir iommu_core_internal_timing.rpt]"

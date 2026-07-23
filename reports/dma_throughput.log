@@ -1,0 +1,56 @@
+DMA STANDALONE VS DMA+IOMMU+AXI THROUGHPUT REPORT
+Clock used by this behavioral benchmark: 149.993 MHz
+[A] DMA standalone is the ideal raw datapath reference: one 32-bit word/clock, no AXI/IOMMU wait.
+[B] DMA+IOMMU+AXI is measured from cfg_start to done and includes all protocol/control latency.
+[C] AXI full-transaction speed includes AR-to-last-R or AW-to-B; active-beat speed is diagnostic only.
+MB/s uses decimal MB. Maximum of a 32-bit bus at 149.993 MHz is 599.970 MB/s per direction.
+------------------------------------------------------------
+TEST: M2M / BURST
+Payload=32 bytes | clock=149.993 MHz
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+    DMA-only datapath: READ=599.970 MB/s, WRITE=599.970 MB/s (theoretical 1 word/clock)
+[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+    Complete command: 40 cycles, effective=119.994 MB/s, reduction_vs_DMA_only=80.00%
+    Source endpoint active span: bytes=32 cycles=8, instantaneous=599.970 MB/s
+    Destination endpoint active span: bytes=32 cycles=8, instantaneous=599.970 MB/s
+    Data-window only: 12 cycles, effective=399.980 MB/s
+[C] AXI BUS DETAILS
+    AXI READ full transaction (AR -> last R): bytes=32 AR=1 cycles=11, effective=436.342 MB/s
+    AXI READ active data beats only: cycles=8, instantaneous=599.970 MB/s, utilization=100.00%
+    AXI WRITE full transaction (AW -> B): bytes=32 AW=1 cycles=18, effective=266.653 MB/s
+    AXI WRITE active data beats only: cycles=8, instantaneous=599.970 MB/s, utilization=100.00%
+    AXI-Stream IN=0 bytes | AXI-Stream OUT=0 bytes
+------------------------------------------------------------
+TEST: S2M / CYCLE-STEALING
+Payload=32 bytes | clock=149.993 MHz
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+    DMA-only datapath: STREAM-IN=599.970 MB/s, MEMORY-WRITE=599.970 MB/s (theoretical 1 word/clock)
+[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+    Complete command: 134 cycles, effective=35.819 MB/s, reduction_vs_DMA_only=94.03%
+    Source endpoint active span: bytes=32 cycles=113, instantaneous=42.476 MB/s
+    Destination endpoint active span: bytes=32 cycles=113, instantaneous=42.476 MB/s
+    Data-window only: 117 cycles, effective=41.024 MB/s
+[C] AXI BUS DETAILS
+    AXI READ full transaction (AR -> last R): bytes=0 AR=0 cycles=0, effective=0.000 MB/s
+    AXI READ active data beats only: cycles=0, instantaneous=0.000 MB/s, utilization=0.00%
+    AXI WRITE full transaction (AW -> B): bytes=32 AW=8 cycles=116, effective=41.377 MB/s
+    AXI WRITE active data beats only: cycles=113, instantaneous=42.476 MB/s, utilization=7.08%
+    AXI-Stream IN=32 bytes | AXI-Stream OUT=0 bytes
+------------------------------------------------------------
+TEST: M2S / TRANSPARENT
+Payload=32 bytes | clock=149.993 MHz
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+    DMA-only datapath: MEMORY-READ=599.970 MB/s, STREAM-OUT=599.970 MB/s (theoretical 1 word/clock)
+[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+    Complete command: 119 cycles, effective=40.334 MB/s, reduction_vs_DMA_only=93.28%
+    Source endpoint active span: bytes=32 cycles=99, instantaneous=48.482 MB/s
+    Destination endpoint active span: bytes=32 cycles=99, instantaneous=48.482 MB/s
+    Data-window only: 102 cycles, effective=47.056 MB/s
+[C] AXI BUS DETAILS
+    AXI READ full transaction (AR -> last R): bytes=32 AR=8 cycles=102, effective=47.056 MB/s
+    AXI READ active data beats only: cycles=99, instantaneous=48.482 MB/s, utilization=8.08%
+    AXI WRITE full transaction (AW -> B): bytes=0 AW=0 cycles=0, effective=0.000 MB/s
+    AXI WRITE active data beats only: cycles=0, instantaneous=0.000 MB/s, utilization=0.00%
+    AXI-Stream IN=0 bytes | AXI-Stream OUT=32 bytes
+------------------------------------------------------------
+END OF THROUGHPUT REPORT

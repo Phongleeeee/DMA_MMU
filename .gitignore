@@ -1,0 +1,45 @@
+# Vivado generated project data
+.Xil/
+build/vivado/
+vivado_unified_project/
+archive/
+
+# Vivado generated directories (wherever they appear)
+*.cache/
+*.gen/
+*.hw/
+*.ip_user_files/
+*.runs/
+*.sim/
+*.srcs/
+
+# Simulator and tool temporary files
+*.jou
+*.log
+*.str
+*.pb
+*.wdb
+*.vcd
+*.tmp
+*.bak
+*~
+
+# Keep the useful verification/performance logs committed as reports
+!reports/**/*.log
+
+# Large generated design checkpoints are reproducible from the Tcl scripts
+reports/**/*.dcp
+
+# Local editor settings
+.vscode/
+
+# Local Vivado runtime marker
+dfx_runtime.txt
+
+# Document render/QA intermediates and Office lock files
+docs/_qa*
+docs/~$*
+
+# Firmware compiler intermediates; keep firmware/build/soc_demo.hex
+firmware/build/*.elf
+firmware/build/*.bin
