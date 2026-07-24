@@ -17,14 +17,28 @@ module tb_dma_mmu_picorv32_soc #(
     wire [7:0] tx_byte;
     wire tx_byte_valid;
     integer log_fd;
+
     localparam real SIM_CLOCK_PERIOD_NS = 6.667;
+    localparam integer UART_DIVIDER = 4;
+    // simpleuart_dma advances one serial bit when divcnt > divider.
+    localparam integer UART_BIT_CYCLES = UART_DIVIDER + 2;
+
+    event uart_rx_request;
+    integer pending_s2m_index;
+    integer active_m2s_index;
+    integer m2s_byte_count;
+    logic [2:0] m2m_checked;
+    logic [2:0] s2m_injected;
+    logic [2:0] s2m_checked;
+    logic [2:0] m2s_checked;
+    logic queue_checked;
+    logic capture_m2s;
 
     always #(SIM_CLOCK_PERIOD_NS/2.0) clk = ~clk;
 
     dma_mmu_picorv32_soc #(
-        .UART_DEFAULT_DIV(4),
-        // Use a string literal instead of a command-line macro. XSim and
-        // ModelSim escape quoted macro values differently on Windows.
+        .UART_DEFAULT_DIV(UART_DIVIDER),
+        // Keep an absolute path so both XSim and ModelSim find the firmware.
         .MEM_INIT_FILE("C:/rtl/rtl/Project_Vivado/firmware/build/soc_demo.hex")
     ) dut (
         .clk_i(clk), .rst_ni(rst_n),
@@ -35,9 +49,78 @@ module tb_dma_mmu_picorv32_soc #(
         .uart_tx_byte_valid_o(tx_byte_valid)
     );
 
+    function automatic [31:0] expected_m2m_word(
+        input integer test_index,
+        input integer word_index
+    );
+        begin
+            case (test_index)
+                0: case (word_index)
+                       0: expected_m2m_word = 32'h1111_1111;
+                       1: expected_m2m_word = 32'h2222_2222;
+                       2: expected_m2m_word = 32'h3333_3333;
+                       default: expected_m2m_word = 32'h4444_4444;
+                   endcase
+                1: expected_m2m_word = (word_index == 0)
+                                          ? 32'h1212_1212 : 32'h2323_2323;
+                default: expected_m2m_word = (word_index == 0)
+                                               ? 32'h3434_3434 : 32'h4545_4545;
+            endcase
+        end
+    endfunction
+
+    function automatic [31:0] expected_s2m_word(
+        input integer test_index,
+        input integer word_index
+    );
+        begin
+            case (test_index)
+                0: expected_s2m_word = (word_index == 0)
+                                          ? 32'hA3A2_A1A0 : 32'hA7A6_A5A4;
+                1: expected_s2m_word = (word_index == 0)
+                                          ? 32'hB3B2_B1B0 : 32'hB7B6_B5B4;
+                default: expected_s2m_word = (word_index == 0)
+                                               ? 32'hC3C2_C1C0 : 32'hC7C6_C5C4;
+            endcase
+        end
+    endfunction
+
+    function automatic [7:0] expected_m2s_byte(
+        input integer test_index,
+        input integer byte_index
+    );
+        begin
+            case (test_index)
+                0: expected_m2s_byte = 8'h10 + byte_index;
+                1: expected_m2s_byte = 8'h20 + byte_index;
+                default: expected_m2s_byte = 8'h30 + byte_index;
+            endcase
+        end
+    endfunction
+
+    function automatic [8*17-1:0] dma_mode_name(input integer test_index);
+        begin
+            case (test_index)
+                0: dma_mode_name = "BURST";
+                1: dma_mode_name = "CYCLE-STEALING";
+                default: dma_mode_name = "TRANSPARENT";
+            endcase
+        end
+    endfunction
+
     initial begin
         test_done_o = 1'b0;
         test_pass_o = 1'b0;
+        pending_s2m_index = 0;
+        active_m2s_index = 0;
+        m2s_byte_count = 0;
+        m2m_checked = 3'b000;
+        s2m_injected = 3'b000;
+        s2m_checked = 3'b000;
+        m2s_checked = 3'b000;
+        queue_checked = 1'b0;
+        capture_m2s = 1'b0;
+
         log_fd = $fopen(LOG_PATH, "w");
         if (log_fd == 0) begin
             $display("Cannot open PicoRV32 SoC test log");
@@ -52,6 +135,45 @@ module tb_dma_mmu_picorv32_soc #(
             $display("[%0t] %s", $time, msg);
             if (log_fd != 0)
                 $fdisplay(log_fd, "[%0t] %s", $time, msg);
+        end
+    endtask
+
+    task automatic verify_descriptor_queue;
+        integer n;
+        integer source_address;
+        integer destination_address;
+        reg [31:0] source_value;
+        reg [31:0] destination_value;
+        reg local_pass;
+        begin
+            local_pass = dut.dma_iommu_inst.completion_total_q == 8
+                      && dut.dma_iommu_inst.desc_queue_empty
+                      && !dut.dma_iommu_inst.queue_active_q
+                      && !dut.dma_iommu_inst.completion_valid;
+            for (n = 0; n < 8; n = n + 1) begin
+                source_address = 16'h4100 + n*16'h20;
+                destination_address = 16'h5200 + n*16'h20;
+                source_value = dut.system_ram_inst.mem[source_address >> 2];
+                destination_value =
+                    dut.system_ram_inst.mem[destination_address >> 2];
+                soc_log($sformatf(
+                    "  QUEUE[%0d] RAM[0x%04x]=0x%08x -> RAM[0x%04x]=0x%08x %s",
+                    n, source_address, source_value, destination_address,
+                    destination_value,
+                    source_value === destination_value ? "MATCH" : "MISMATCH"));
+                if (source_value !== 32'h5100_0000+n
+                    || destination_value !== source_value)
+                    local_pass = 1'b0;
+            end
+
+            if (!local_pass) begin
+                $error("eight-entry descriptor queue verification failed");
+                complete_soc_test(1'b0,
+                    "SOC TEST FAILED: CPU descriptor FIFO/scatter-gather test");
+            end else begin
+                queue_checked = 1'b1;
+                soc_log("PASS Q01: PicoRV32 submitted eight scattered descriptors; FIFO order, data, and completions matched");
+            end
         end
     endtask
 
@@ -71,45 +193,330 @@ module tb_dma_mmu_picorv32_soc #(
         end
     endtask
 
+    task automatic verify_m2m(input integer test_index);
+        integer source_address;
+        integer destination_address;
+        integer word_count;
+        integer n;
+        reg [31:0] source_value;
+        reg [31:0] destination_value;
+        reg [31:0] expected_value;
+        reg local_pass;
+        begin
+            source_address = 16'h4000 + test_index * 16'h20;
+            destination_address = 16'h5000 + test_index * 16'h20;
+            word_count = (test_index == 0) ? 4 : 2;
+            local_pass = dut.dma_iommu_inst.scheduler_inst.transfer_type_q === 2'd0
+                         && dut.dma_iommu_inst.scheduler_inst.dma_mode_q
+                            === test_index[1:0];
+            soc_log($sformatf(
+                "  D0%0d CONTROL: scheduler latched direction=%0d mode=%0d",
+                test_index + 1,
+                dut.dma_iommu_inst.scheduler_inst.transfer_type_q,
+                dut.dma_iommu_inst.scheduler_inst.dma_mode_q));
+
+            for (n = 0; n < word_count; n = n + 1) begin
+                source_value = dut.system_ram_inst.mem[(source_address >> 2) + n];
+                destination_value = dut.system_ram_inst.mem[(destination_address >> 2) + n];
+                expected_value = expected_m2m_word(test_index, n);
+                soc_log($sformatf(
+                    "  D0%0d WORD[%0d]: RAM input[0x%04x]=0x%08x -> RAM output[0x%04x]=0x%08x",
+                    test_index + 1, n, source_address + n*4, source_value,
+                    destination_address + n*4, destination_value));
+                if (source_value !== expected_value
+                    || destination_value !== expected_value)
+                    local_pass = 1'b0;
+            end
+
+            if (!local_pass) begin
+                $error("D0%0d M2M data comparison failed", test_index + 1);
+                complete_soc_test(1'b0,
+                    $sformatf("SOC TEST FAILED: D0%0d M2M data mismatch", test_index + 1));
+            end else begin
+                m2m_checked[test_index] = 1'b1;
+                soc_log($sformatf("PASS D0%0d: Memory -> Memory / %s; actual RAM data matches",
+                    test_index + 1, dma_mode_name(test_index)));
+            end
+        end
+    endtask
+
+    task automatic verify_s2m(input integer test_index);
+        integer destination_address;
+        integer n;
+        reg [31:0] actual_value;
+        reg [31:0] expected_value;
+        reg local_pass;
+        begin
+            destination_address = 16'h6000 + test_index * 16'h20;
+            local_pass = s2m_injected[test_index]
+                         && dut.dma_iommu_inst.scheduler_inst.transfer_type_q === 2'd1
+                         && dut.dma_iommu_inst.scheduler_inst.dma_mode_q
+                            === test_index[1:0];
+            soc_log($sformatf(
+                "  D0%0d CONTROL: scheduler latched direction=%0d mode=%0d",
+                test_index + 4,
+                dut.dma_iommu_inst.scheduler_inst.transfer_type_q,
+                dut.dma_iommu_inst.scheduler_inst.dma_mode_q));
+
+            for (n = 0; n < 2; n = n + 1) begin
+                actual_value = dut.system_ram_inst.mem[(destination_address >> 2) + n];
+                expected_value = expected_s2m_word(test_index, n);
+                soc_log($sformatf(
+                    "  D0%0d WORD[%0d]: UART input bytes -> RAM output[0x%04x]=0x%08x (expected 0x%08x)",
+                    test_index + 4, n, destination_address + n*4,
+                    actual_value, expected_value));
+                if (actual_value !== expected_value)
+                    local_pass = 1'b0;
+            end
+
+            if (!local_pass) begin
+                $error("D0%0d S2M data comparison failed", test_index + 4);
+                complete_soc_test(1'b0,
+                    $sformatf("SOC TEST FAILED: D0%0d UART-to-memory mismatch", test_index + 4));
+            end else begin
+                s2m_checked[test_index] = 1'b1;
+                soc_log($sformatf("PASS D0%0d: Peripheral -> Memory / %s; physical UART input matches RAM",
+                    test_index + 4, dma_mode_name(test_index)));
+            end
+        end
+    endtask
+
+    // Drive one real 8N1 UART frame into the SoC RX pin, LSB first.
+    task automatic send_uart_byte(input logic [7:0] value);
+        begin
+            @(negedge clk);
+            uart_rx <= 1'b0;
+            repeat (UART_BIT_CYCLES) @(negedge clk);
+            for (int bit_index = 0; bit_index < 8; bit_index++) begin
+                uart_rx <= value[bit_index];
+                repeat (UART_BIT_CYCLES) @(negedge clk);
+            end
+            uart_rx <= 1'b1;
+            repeat (UART_BIT_CYCLES) @(negedge clk);
+        end
+    endtask
+
     initial begin
         repeat (12) @(posedge clk);
         rst_n <= 1'b1;
     end
 
+    // A/B/C are emitted only after the corresponding real S2M DMA command
+    // has started.  This process is the external UART peripheral.
+    initial begin : uart_rx_stimulus
+        integer request_index;
+        integer n;
+        reg [7:0] value;
+        forever begin
+            @uart_rx_request;
+            request_index = pending_s2m_index;
+            if (!test_done_o) begin
+                soc_log($sformatf(
+                    "D0%0d INPUT: sending eight physical 8N1 UART bytes 0x%02x..0x%02x",
+                    request_index + 4, 8'hA0 + request_index*16,
+                    8'hA7 + request_index*16));
+                for (n = 0; n < 8; n = n + 1) begin
+                    value = 8'hA0 + request_index*16 + n;
+                    send_uart_byte(value);
+                    soc_log($sformatf("  D0%0d UART RX input byte[%0d]=0x%02x",
+                        request_index + 4, n, value));
+                end
+                s2m_injected[request_index] = 1'b1;
+                soc_log($sformatf("D0%0d INPUT COMPLETE: all eight UART frames reached uart_rx_i",
+                    request_index + 4));
+            end
+        end
+    end
+
     always @(posedge clk) begin
         if (!test_done_o && rst_n && cpu_trap) begin
             $error("PicoRV32 entered trap state");
-            complete_soc_test(1'b0, "SOC TEST FAILED: PicoRV32 entered trap state");
+            complete_soc_test(1'b0,
+                "SOC TEST FAILED: PicoRV32 entered trap state");
         end
 
         if (!test_done_o && tx_byte_valid) begin
-            soc_log($sformatf("UART TX byte: 0x%02x (%c)", tx_byte, tx_byte));
+            soc_log($sformatf("UART TX observed byte: 0x%02x", tx_byte));
+
+            // F is reserved as a firmware failure marker and never occurs in
+            // any of the selected M2S payload patterns.
             if (tx_byte == 8'h46) begin
                 $error("CPU firmware reported DMA/IOMMU failure");
                 complete_soc_test(1'b0,
                     "SOC TEST FAILED: CPU firmware reported DMA/IOMMU failure");
-            end
-            if (tx_byte == 8'h50) begin
-                if (dut.system_ram_inst.mem[16'h5000 >> 2] !== 32'h1111_1111
-                    || dut.system_ram_inst.mem[16'h5004 >> 2] !== 32'h2222_2222
-                    || dut.system_ram_inst.mem[16'h5008 >> 2] !== 32'h3333_3333
-                    || dut.system_ram_inst.mem[16'h500c >> 2] !== 32'h4444_4444) begin
-                    $error("Destination memory does not match DMA source");
+            end else if (capture_m2s) begin
+                // Payload handling has priority over marker decoding because
+                // D09 intentionally transmits ASCII-valued bytes 0x30..0x37.
+                if (m2s_byte_count >= 8
+                    || tx_byte !== expected_m2s_byte(active_m2s_index, m2s_byte_count)) begin
+                    $error("D0%0d M2S UART mismatch at byte %0d",
+                        active_m2s_index + 7, m2s_byte_count);
                     complete_soc_test(1'b0,
-                        "SOC TEST FAILED: destination memory does not match DMA source");
+                        $sformatf("SOC TEST FAILED: D0%0d memory-to-UART mismatch",
+                            active_m2s_index + 7));
                 end else begin
-                    soc_log("SOC M2M DATA: CPU-programmed memory input -> DMA memory output");
-                    for (int n = 0; n < 4; n++) begin
+                    soc_log($sformatf(
+                        "  D0%0d BYTE[%0d]: RAM input=0x%02x -> physical UART output=0x%02x MATCH",
+                        active_m2s_index + 7, m2s_byte_count,
+                        expected_m2s_byte(active_m2s_index, m2s_byte_count), tx_byte));
+                    if (m2s_byte_count == 7) begin
+                        capture_m2s = 1'b0;
+                        m2s_checked[active_m2s_index] = 1'b1;
                         soc_log($sformatf(
-                            "  WORD[%0d] IN  PA=0x%04x DATA=0x%08x | OUT PA=0x%04x DATA=0x%08x | MATCH",
-                            n, 16'h4000+n*4,
-                            dut.system_ram_inst.mem[(16'h4000 >> 2)+n],
-                            16'h5000+n*4,
-                            dut.system_ram_inst.mem[(16'h5000 >> 2)+n]));
+                            "PASS D0%0d DATA: all eight RAM bytes emerged from the actual UART path",
+                            active_m2s_index + 7));
                     end
-                    soc_log("PASS: PicoRV32 configured IOMMU and DMA; M2M copy verified");
-                    complete_soc_test(1'b1, "SOC TEST PASSED");
+                    m2s_byte_count = m2s_byte_count + 1;
                 end
+            end else begin
+                case (tx_byte)
+                    8'h53: soc_log("FIRMWARE START: PicoRV32 is executing the D01-D09 matrix"); // S
+
+                    8'h31: verify_m2m(0); // D01 completion
+                    8'h32: verify_m2m(1); // D02 completion
+                    8'h33: verify_m2m(2); // D03 completion
+
+                    8'h41: begin // A: request D04 input
+                        if (m2m_checked !== 3'b111) begin
+                            $error("D04 started before D01-D03 passed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: invalid phase before D04");
+                        end else begin
+                            pending_s2m_index = 0;
+                            soc_log("D04 ACTIVE: Peripheral -> Memory / Burst");
+                            -> uart_rx_request;
+                        end
+                    end
+                    8'h42: begin // B: request D05 input
+                        if (!s2m_checked[0]) begin
+                            $error("D05 started before D04 passed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: invalid phase before D05");
+                        end else begin
+                            pending_s2m_index = 1;
+                            soc_log("D05 ACTIVE: Peripheral -> Memory / Cycle-Stealing");
+                            -> uart_rx_request;
+                        end
+                    end
+                    8'h43: begin // C: request D06 input
+                        if (!s2m_checked[1]) begin
+                            $error("D06 started before D05 passed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: invalid phase before D06");
+                        end else begin
+                            pending_s2m_index = 2;
+                            soc_log("D06 ACTIVE: Peripheral -> Memory / Transparent");
+                            -> uart_rx_request;
+                        end
+                    end
+
+                    8'h34: verify_s2m(0); // D04 completion
+                    8'h35: verify_s2m(1); // D05 completion
+                    8'h36: verify_s2m(2); // D06 completion
+
+                    8'h58: begin // X: D07 payload follows
+                        if (s2m_checked !== 3'b111) begin
+                            $error("D07 started before D04-D06 passed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: invalid phase before D07");
+                        end else begin
+                            active_m2s_index = 0;
+                            m2s_byte_count = 0;
+                            capture_m2s = 1'b1;
+                            soc_log("D07 ACTIVE: Memory -> Peripheral / Burst; capturing UART output");
+                        end
+                    end
+                    8'h59: begin // Y: D08 payload follows
+                        if (!m2s_checked[0]) begin
+                            $error("D08 started before D07 passed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: invalid phase before D08");
+                        end else begin
+                            active_m2s_index = 1;
+                            m2s_byte_count = 0;
+                            capture_m2s = 1'b1;
+                            soc_log("D08 ACTIVE: Memory -> Peripheral / Cycle-Stealing; capturing UART output");
+                        end
+                    end
+                    8'h5A: begin // Z: D09 payload follows
+                        if (!m2s_checked[1]) begin
+                            $error("D09 started before D08 passed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: invalid phase before D09");
+                        end else begin
+                            active_m2s_index = 2;
+                            m2s_byte_count = 0;
+                            capture_m2s = 1'b1;
+                            soc_log("D09 ACTIVE: Memory -> Peripheral / Transparent; capturing UART output");
+                        end
+                    end
+
+                    8'h37: begin // D07 command completion
+                        soc_log($sformatf(
+                            "  D07 CONTROL: scheduler latched direction=%0d mode=%0d",
+                            dut.dma_iommu_inst.scheduler_inst.transfer_type_q,
+                            dut.dma_iommu_inst.scheduler_inst.dma_mode_q));
+                        if (!m2s_checked[0]
+                            || dut.dma_iommu_inst.scheduler_inst.transfer_type_q !== 2'd2
+                            || dut.dma_iommu_inst.scheduler_inst.dma_mode_q !== 2'd0) begin
+                            $error("D07 completed before its UART payload matched");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: incomplete D07 output");
+                        end else
+                            soc_log("PASS D07: Memory -> Peripheral / Burst; DMA completed without fault");
+                    end
+                    8'h38: begin // D08 command completion
+                        soc_log($sformatf(
+                            "  D08 CONTROL: scheduler latched direction=%0d mode=%0d",
+                            dut.dma_iommu_inst.scheduler_inst.transfer_type_q,
+                            dut.dma_iommu_inst.scheduler_inst.dma_mode_q));
+                        if (!m2s_checked[1]
+                            || dut.dma_iommu_inst.scheduler_inst.transfer_type_q !== 2'd2
+                            || dut.dma_iommu_inst.scheduler_inst.dma_mode_q !== 2'd1) begin
+                            $error("D08 completed before its UART payload matched");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: incomplete D08 output");
+                        end else
+                            soc_log("PASS D08: Memory -> Peripheral / Cycle-Stealing; DMA completed without fault");
+                    end
+                    8'h39: begin // D09 command completion
+                        soc_log($sformatf(
+                            "  D09 CONTROL: scheduler latched direction=%0d mode=%0d",
+                            dut.dma_iommu_inst.scheduler_inst.transfer_type_q,
+                            dut.dma_iommu_inst.scheduler_inst.dma_mode_q));
+                        if (!m2s_checked[2]
+                            || dut.dma_iommu_inst.scheduler_inst.transfer_type_q !== 2'd2
+                            || dut.dma_iommu_inst.scheduler_inst.dma_mode_q !== 2'd2) begin
+                            $error("D09 completed before its UART payload matched");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: incomplete D09 output");
+                        end else
+                            soc_log("PASS D09: Memory -> Peripheral / Transparent; DMA completed without fault");
+                    end
+
+                    8'h51: verify_descriptor_queue(); // Q
+
+                    8'h50: begin // P
+                        if (m2m_checked !== 3'b111
+                            || s2m_checked !== 3'b111
+                            || m2s_checked !== 3'b111
+                            || !queue_checked) begin
+                            $error("Firmware pass arrived before all nine checks completed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: incomplete D01-D09/Q01 verification");
+                        end else begin
+                            soc_log("PASS: PicoRV32 executed all 3 directions x 3 modes plus the eight-entry descriptor queue");
+                            complete_soc_test(1'b1,
+                                "SOC TEST PASSED: D01-D09 plus CPU-driven descriptor FIFO/scatter-gather Q01");
+                        end
+                    end
+
+                    default: begin
+                        $error("Unexpected firmware UART marker 0x%02x", tx_byte);
+                        complete_soc_test(1'b0,
+                            $sformatf("SOC TEST FAILED: unexpected UART byte 0x%02x", tx_byte));
+                    end
+                endcase
             end
         end
     end
@@ -119,7 +526,7 @@ module tb_dma_mmu_picorv32_soc #(
         if (!test_done_o) begin
             $error("Timeout waiting for PicoRV32 firmware completion");
             complete_soc_test(1'b0,
-                "SOC TEST FAILED: timeout waiting for PicoRV32 firmware completion");
+                "SOC TEST FAILED: timeout waiting for D01-D09 completion");
         end
     end
 

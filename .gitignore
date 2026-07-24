@@ -39,6 +39,7 @@ dfx_runtime.txt
 # Document render/QA intermediates and Office lock files
 docs/_qa*
 docs/~$*
+tmp/
 
 # Firmware compiler intermediates; keep firmware/build/soc_demo.hex
 firmware/build/*.elf

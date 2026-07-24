@@ -14,7 +14,7 @@ from docx.shared import Inches, Pt, RGBColor
 
 ROOT = Path(r"C:\rtl\rtl")
 DOCS = ROOT / "Project_Vivado" / "docs"
-OUT = DOCS / "Bao_cao_thiet_ke_he_thong_DMA_IOMMU_PicoRV32.docx"
+OUT = DOCS / "Bao_cao_giua_ky_DMA_IOMMU_PicoRV32_HOAN_THIEN.docx"
 
 IMAGES = {
     "iommu": Path(r"C:\Users\PHONGL~1\AppData\Local\Temp\codex-clipboard-f3e74cd7-19b9-4d8c-b63e-c68cc98cf0c2.png"),
@@ -96,6 +96,13 @@ def set_repeat_table_header(row) -> None:
     tr_pr.append(tbl_header)
 
 
+def prevent_row_split(row) -> None:
+    """Keep a table row intact when Word paginates the document."""
+    tr_pr = row._tr.get_or_add_trPr()
+    if tr_pr.find(qn("w:cantSplit")) is None:
+        tr_pr.append(OxmlElement("w:cantSplit"))
+
+
 def set_table_geometry(table, widths_dxa: Sequence[int], indent=TABLE_INDENT_DXA) -> None:
     assert sum(widths_dxa) == PAGE_WIDTH_DXA, (widths_dxa, sum(widths_dxa))
     table.autofit = False
@@ -147,7 +154,7 @@ def paragraph_border(paragraph, color=BLUE, size="12", space="8") -> None:
     p_bdr.append(bottom)
 
 
-def set_run_font(run, name="Calibri", size=11, color=INK, bold=False,
+def set_run_font(run, name="Times New Roman", size=12, color=INK, bold=False,
                  italic=False) -> None:
     run.font.name = name
     run._element.get_or_add_rPr().rFonts.set(qn("w:ascii"), name)
@@ -242,49 +249,53 @@ def apply_num(paragraph, num_id: int) -> None:
 
 def configure_document(doc: Document) -> tuple[int, int]:
     section = doc.sections[0]
-    section.page_width = Inches(8.5)
-    section.page_height = Inches(11)
-    section.top_margin = Inches(1)
-    section.bottom_margin = Inches(1)
-    section.left_margin = Inches(1)
-    section.right_margin = Inches(1)
-    section.header_distance = Inches(0.492)
-    section.footer_distance = Inches(0.492)
+    # A4 academic-report layout, closely following the supplied reference report.
+    section.page_width = Inches(8.27)
+    section.page_height = Inches(11.69)
+    section.top_margin = Inches(0.85)
+    section.bottom_margin = Inches(0.8)
+    section.left_margin = Inches(0.9)
+    section.right_margin = Inches(0.8)
+    section.header_distance = Inches(0.35)
+    section.footer_distance = Inches(0.38)
+    # The cover follows the supplied academic-report style and therefore has
+    # no running header or page number.  Later pages use the normal header/footer.
     section.different_first_page_header_footer = True
 
     normal = doc.styles["Normal"]
-    normal.font.name = "Calibri"
-    normal._element.rPr.rFonts.set(qn("w:ascii"), "Calibri")
-    normal._element.rPr.rFonts.set(qn("w:hAnsi"), "Calibri")
-    normal.font.size = Pt(11)
+    normal.font.name = "Times New Roman"
+    normal._element.rPr.rFonts.set(qn("w:ascii"), "Times New Roman")
+    normal._element.rPr.rFonts.set(qn("w:hAnsi"), "Times New Roman")
+    normal.font.size = Pt(12)
     normal.font.color.rgb = rgb(INK)
     pf = normal.paragraph_format
     pf.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     pf.space_before = Pt(0)
     pf.space_after = Pt(8)
-    pf.line_spacing = 1.333
+    pf.line_spacing = 1.25
 
     for style_name, size, color, before, after in (
-        ("Heading 1", 16, BLUE, 18, 10),
-        ("Heading 2", 13, BLUE, 12, 6),
-        ("Heading 3", 12, DARK_BLUE, 8, 4),
+        ("Heading 1", 16, NAVY, 18, 10),
+        ("Heading 2", 13.5, BLUE, 12, 6),
+        ("Heading 3", 12.5, DARK_BLUE, 8, 4),
     ):
         style = doc.styles[style_name]
-        style.font.name = "Calibri"
-        style._element.rPr.rFonts.set(qn("w:ascii"), "Calibri")
-        style._element.rPr.rFonts.set(qn("w:hAnsi"), "Calibri")
+        style.font.name = "Times New Roman"
+        style._element.rPr.rFonts.set(qn("w:ascii"), "Times New Roman")
+        style._element.rPr.rFonts.set(qn("w:hAnsi"), "Times New Roman")
         style.font.size = Pt(size)
         style.font.bold = True
         style.font.color.rgb = rgb(color)
+        style.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
         style.paragraph_format.space_before = Pt(before)
         style.paragraph_format.space_after = Pt(after)
         style.paragraph_format.keep_with_next = True
 
     caption = doc.styles["Caption"]
-    caption.font.name = "Calibri"
-    caption._element.rPr.rFonts.set(qn("w:ascii"), "Calibri")
-    caption._element.rPr.rFonts.set(qn("w:hAnsi"), "Calibri")
-    caption.font.size = Pt(9)
+    caption.font.name = "Times New Roman"
+    caption._element.rPr.rFonts.set(qn("w:ascii"), "Times New Roman")
+    caption._element.rPr.rFonts.set(qn("w:hAnsi"), "Times New Roman")
+    caption.font.size = Pt(10)
     caption.font.italic = True
     caption.font.color.rgb = rgb(MUTED)
     caption.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -294,13 +305,13 @@ def configure_document(doc: Document) -> tuple[int, int]:
     header = section.header
     hp = header.paragraphs[0]
     hp.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    hr = hp.add_run("BÁO CÁO THIẾT KẾ IP SỐ  |  PicoRV32 + DMA + IOMMU")
+    hr = hp.add_run("BÁO CÁO GIỮA KỲ: HỆ THỐNG PicoRV32 + DMA + IOMMU")
     set_run_font(hr, size=8.5, color=MUTED, bold=True)
     paragraph_border(hp, color="D7DBE2", size="6", space="4")
 
     footer = section.footer
     fp = footer.paragraphs[0]
-    fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     add_page_field(fp)
     for run in fp.runs:
         set_run_font(run, size=8.5, color=MUTED)
@@ -314,7 +325,7 @@ def add_body(doc: Document, text: str, *, bold_prefix: str | None = None,
              italic=False, align=None, color=INK, after=8, keep=False) -> object:
     p = doc.add_paragraph()
     p.paragraph_format.space_after = Pt(after)
-    p.paragraph_format.line_spacing = 1.333
+    p.paragraph_format.line_spacing = 1.25
     p.paragraph_format.alignment = align or WD_ALIGN_PARAGRAPH.JUSTIFY
     p.paragraph_format.keep_together = keep
     if bold_prefix and text.startswith(bold_prefix):
@@ -330,9 +341,14 @@ def add_body(doc: Document, text: str, *, bold_prefix: str | None = None,
 
 def add_bullet(doc: Document, text: str, bullet_num_id: int, *, bold_prefix=None) -> object:
     p = doc.add_paragraph()
-    apply_num(p, bullet_num_id)
+    # Use an explicit bullet glyph instead of sharing a Word numbering stream.
+    # This keeps independent lists from unexpectedly continuing as 18, 19, ...
+    p.paragraph_format.left_indent = Inches(0.28)
+    p.paragraph_format.first_line_indent = Inches(-0.18)
     p.paragraph_format.space_after = Pt(4)
     p.paragraph_format.line_spacing = 1.208
+    marker = p.add_run("• ")
+    set_run_font(marker)
     if bold_prefix and text.startswith(bold_prefix):
         r = p.add_run(bold_prefix)
         set_run_font(r, bold=True)
@@ -376,6 +392,7 @@ def add_callout(doc: Document, title: str, text: str, fill=PALE_BLUE,
     p2.paragraph_format.line_spacing = 1.15
     r = p2.add_run(text)
     set_run_font(r, size=10.5, color=INK)
+    prevent_row_split(table.rows[0])
     doc.add_paragraph().paragraph_format.space_after = Pt(1)
 
 
@@ -395,6 +412,9 @@ def add_table(doc: Document, headers: Sequence[str], rows: Iterable[Sequence[str
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_after = Pt(0)
         p.paragraph_format.line_spacing = 1.05
+        # Keep the table header with at least the first data row; this avoids
+        # a lone repeated header at the bottom of a page.
+        p.paragraph_format.keep_with_next = True
         r = p.add_run(value)
         set_run_font(r, size=font_size, color=NAVY, bold=True)
     set_repeat_header(table)
@@ -409,6 +429,8 @@ def add_table(doc: Document, headers: Sequence[str], rows: Iterable[Sequence[str
             p.paragraph_format.line_spacing = 1.08
             r = p.add_run(str(value))
             set_run_font(r, size=font_size, color=INK)
+    for row in table.rows:
+        prevent_row_split(row)
     set_table_geometry(table, widths)
     doc.add_paragraph().paragraph_format.space_after = Pt(1)
     return table
@@ -450,8 +472,10 @@ def add_code_block(doc: Document, lines: Sequence[str]) -> None:
 
 
 def add_chapter(doc: Document, title: str) -> None:
-    doc.add_page_break()
     p = doc.add_heading(title, level=1)
+    # A page-break property on the heading is safer than inserting a separate
+    # page-break paragraph, which can create a blank page after a full table.
+    p.paragraph_format.page_break_before = True
     paragraph_border(p, color=BLUE, size="8", space="5")
 
 
@@ -460,45 +484,55 @@ def build_report() -> Path:
     doc = Document()
     bullet_id, decimal_id = configure_document(doc)
 
-    # Cover: editorial_cover pattern.
-    for _ in range(5):
+    # Formal academic cover, following the structure of the supplied NPU report.
+    for line, size in (
+        ("ĐẠI HỌC QUỐC GIA THÀNH PHỐ HỒ CHÍ MINH", 15),
+        ("TRƯỜNG ĐẠI HỌC CÔNG NGHỆ THÔNG TIN", 15),
+        ("KHOA KỸ THUẬT MÁY TÍNH", 14),
+    ):
         p = doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(10)
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run("ĐỒ ÁN THIẾT KẾ VI MẠCH SỐ")
-    set_run_font(r, size=12, color=GOLD, bold=True)
-    p.paragraph_format.space_after = Pt(18)
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_after = Pt(4)
+        r = p.add_run(line)
+        set_run_font(r, size=size, color=INK, bold=True)
+
+    for _ in range(3):
+        doc.add_paragraph().paragraph_format.space_after = Pt(10)
 
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_after = Pt(12)
-    r = p.add_run("THIẾT KẾ VÀ ĐÁNH GIÁ HỆ THỐNG\nPicoRV32 + DMA + DMA-SIDE IOMMU")
-    set_run_font(r, size=27, color=NAVY, bold=True)
+    p.paragraph_format.space_after = Pt(20)
+    r = p.add_run("BÁO CÁO GIỮA KỲ ĐỒ ÁN / CHUYÊN ĐỀ")
+    set_run_font(r, size=17, color=INK, bold=True)
 
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_after = Pt(34)
-    r = p.add_run("Tích hợp AXI4-Lite, AXI4-Full, AXI4-Stream và ngoại vi UART\nTriển khai trên FPGA Artix-7 bằng Vivado 2025.1")
-    set_run_font(r, size=13.5, color=DARK_BLUE)
+    p.paragraph_format.space_after = Pt(16)
+    r = p.add_run("THIẾT KẾ HỆ THỐNG\nDMA VÀ DMA-SIDE IOMMU\nTÍCH HỢP PicoRV32 TRÊN FPGA")
+    set_run_font(r, size=23, color=NAVY, bold=True)
 
-    add_callout(doc, "Phạm vi báo cáo",
-                "Kiến trúc RTL, chức năng từng khối và từng tệp chính, cơ chế dịch địa chỉ và bảo vệ truy cập DMA, ba kiểu truyền dữ liệu, ba chế độ chiếm bus, firmware PicoRV32, kiểm chứng XSim, thông lượng mô phỏng và kết quả post-route.",
-                fill=PALE_GOLD, accent=GOLD)
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_before = Pt(32)
-    p.paragraph_format.space_after = Pt(3)
-    r = p.add_run("BÁO CÁO KỸ THUẬT")
-    set_run_font(r, size=11, color=NAVY, bold=True)
+    p.paragraph_format.space_after = Pt(38)
+    r = p.add_run("Ba hướng truyền • Ba chế độ DMA • AXI4/AXI4-Lite/AXI-Stream • UART")
+    set_run_font(r, size=12.5, color=DARK_BLUE, italic=True)
+
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run("Phiên bản tổng hợp từ mã nguồn và báo cáo ngày 22/07/2026")
-    set_run_font(r, size=10, color=MUTED, italic=True)
+    p.paragraph_format.space_before = Pt(70)
+    r = p.add_run("TP. HỒ CHÍ MINH, 2026")
+    set_run_font(r, size=13, color=INK, bold=True)
 
     doc.add_page_break()
+    p = doc.add_heading("LỜI NÓI ĐẦU", level=1)
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    add_body(doc,
+             "Trong các hệ thống xử lý số hiện đại, CPU cần dành thời gian cho điều khiển và xử lý thuật toán thay vì trực tiếp sao chép từng word dữ liệu. Direct Memory Access (DMA) giải quyết yêu cầu này bằng cách tự thực hiện truyền dữ liệu giữa bộ nhớ và ngoại vi. Tuy nhiên, khi DMA trở thành bus master, mọi lỗi địa chỉ hoặc quyền truy cập đều có thể gây ghi sai vùng nhớ. Vì vậy, đề tài tích hợp một DMA-side IOMMU để dịch địa chỉ ảo, kiểm tra phạm vi và quyền đọc/ghi trước khi giao dịch AXI được phát ra.")
+    add_body(doc,
+             "Báo cáo trình bày trạng thái giữa kỳ của một SoC thử nghiệm gồm PicoRV32, DMA ba hướng truyền, IOMMU dành riêng cho DMA, hệ thống AXI, RAM và UART. Nội dung được đối chiếu với mã RTL, firmware RISC-V, testbench tự kiểm tra và báo cáo post-route của Vivado 2025.1. Những kết quả lý thuyết, kết quả mô phỏng và kết quả implementation được phân biệt rõ để tránh diễn giải quá mức khả năng hiện tại của thiết kế.")
+
     p = doc.add_heading("TÓM TẮT", level=1)
-    paragraph_border(p, color=BLUE, size="8", space="5")
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     add_body(doc,
              "Đề tài xây dựng một hệ thống trên chip tối giản gồm bộ xử lý PicoRV32, bộ điều khiển DMA, IOMMU dành riêng cho DMA, bộ nhớ AXI và UART. CPU chịu trách nhiệm chạy firmware và cấu hình thanh ghi; DMA thực hiện di chuyển dữ liệu độc lập với CPU; IOMMU dịch địa chỉ ảo của DMA sang địa chỉ vật lý và kiểm tra quyền trước khi DMA được phép phát giao dịch bộ nhớ. Ba chuẩn giao tiếp được dùng đúng theo vai trò: AXI4-Lite cho cấu hình, AXI4-Full cho dữ liệu bộ nhớ và AXI4-Stream cho luồng dữ liệu UART.")
     add_body(doc,
@@ -510,22 +544,32 @@ def build_report() -> Path:
     doc.add_heading("Từ khóa", level=2)
     add_body(doc, "DMA; IOMMU; TLB; pseudo-LRU; PicoRV32; AXI4-Lite; AXI4-Full; AXI4-Stream; UART; FPGA; Vivado.", italic=True)
 
-    doc.add_heading("Cấu trúc báo cáo", level=2)
+    doc.add_page_break()
+    p = doc.add_heading("MỤC LỤC", level=1)
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     for item in [
-        "Chương 1 - Mục tiêu, phạm vi và yêu cầu thiết kế",
-        "Chương 2 - Kiến trúc tổng thể của hệ thống",
-        "Chương 3 - Kiến trúc và cơ chế hoạt động của DMA",
-        "Chương 4 - Kiến trúc và cơ chế hoạt động của DMA-side IOMMU",
-        "Chương 5 - CPU PicoRV32, firmware, UART và hệ thống bus AXI",
-        "Chương 6 - Chức năng các tệp mã nguồn chính",
-        "Chương 7 - Phương pháp và kết quả kiểm chứng chức năng",
-        "Chương 8 - Kết quả tổng hợp, implementation và hiệu năng",
-        "Chương 9 - Đánh giá, giới hạn và hướng phát triển",
-        "Phụ lục - Bản đồ thanh ghi, lệnh chạy và vị trí báo cáo",
+        "Chương 1. Tổng quan, mục tiêu và phạm vi đề tài",
+        "Chương 2. Kiến trúc tổng thể của hệ thống",
+        "Chương 3. Kiến trúc và cơ chế hoạt động của DMA",
+        "Chương 4. Kiến trúc và cơ chế hoạt động của DMA-side IOMMU",
+        "Chương 5. CPU PicoRV32, firmware, UART và hệ thống bus AXI",
+        "Chương 6. Chức năng các tệp mã nguồn chính",
+        "Chương 7. Phương pháp và kết quả kiểm chứng chức năng",
+        "Chương 8. Kết quả synthesis, implementation và hiệu năng",
+        "Chương 9. Đánh giá, giới hạn và hướng phát triển",
+        "Kết luận",
+        "Tài liệu tham khảo",
+        "Phụ lục A. Bản đồ thanh ghi DMA/IOMMU và UART",
+        "Phụ lục B. Cách mở project và xem kết quả",
     ]:
-        add_bullet(doc, item, bullet_id)
+        add_body(doc, item, align=WD_ALIGN_PARAGRAPH.LEFT, after=4)
+    add_body(doc,
+             "Ghi chú: các tiêu đề đã dùng Heading; có thể cập nhật mục lục tự động trong Microsoft Word bằng References → Table of Contents.",
+             italic=True, color=MUTED)
 
-    doc.add_heading("Danh mục từ viết tắt", level=2)
+    doc.add_page_break()
+    p = doc.add_heading("DANH MỤC TỪ VIẾT TẮT", level=1)
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     add_table(doc, ["Thuật ngữ", "Ý nghĩa"], [
         ("DMA", "Direct Memory Access - truyền dữ liệu trực tiếp không cần CPU chép từng word"),
         ("IOMMU", "Input/Output Memory Management Unit - dịch và bảo vệ truy cập của thiết bị bus-master"),
@@ -537,7 +581,18 @@ def build_report() -> Path:
         ("M2M / S2M / M2S", "Memory-to-Memory / Stream-to-Memory / Memory-to-Stream"),
     ], [1900, 7460], center_cols={0})
 
-    add_chapter(doc, "1. MỤC TIÊU, PHẠM VI VÀ YÊU CẦU THIẾT KẾ")
+    doc.add_heading("Danh mục hình chính", level=2)
+    add_table(doc, ["Hình", "Nội dung"], [
+        ("Hình 2.1", "Kiến trúc tích hợp DMA + IOMMU"),
+        ("Hình 3.1", "Kiến trúc và các data mover của DMA"),
+        ("Hình 4.1", "Kiến trúc DMA-side IOMMU"),
+        ("Hình 8.1", "Phân bố logic sau implementation"),
+        ("Hình 8.2", "Design Timing Summary sau route"),
+        ("Hình 8.3", "Clock Summary của sys_clk"),
+        ("Hình 8.4", "Tổng quan sử dụng tài nguyên"),
+    ], [1800, 7560], center_cols={0})
+
+    add_chapter(doc, "CHƯƠNG 1. TỔNG QUAN, MỤC TIÊU VÀ PHẠM VI ĐỀ TÀI")
     doc.add_heading("1.1. Mục tiêu", level=2)
     add_body(doc,
              "Mục tiêu của đồ án là tạo một IP DMA có thể tích hợp vào SoC, hỗ trợ nhiều hướng truyền và chính sách sử dụng bus, đồng thời buộc mọi truy cập bộ nhớ do DMA phát ra phải được IOMMU cấp phép. Hệ thống cuối cùng phải có CPU thật để cấu hình, có bộ nhớ, có ngoại vi UART, dùng giao tiếp AXI rõ ràng và có kết quả mô phỏng lẫn triển khai FPGA.")
@@ -557,16 +612,23 @@ def build_report() -> Path:
                 "Test đầy đủ S2M và M2S sử dụng mô hình AXI-Stream ngoại vi trong testbench. Test SoC chạy firmware hiện tại xác nhận CPU + IOMMU + DMA cho M2M và UART báo trạng thái. Vì vậy không nên mô tả rằng firmware PicoRV32 hiện đã chạy cả ba chế độ qua chân serial UART.",
                 fill=PALE_GOLD, accent=GOLD)
 
-    add_chapter(doc, "2. KIẾN TRÚC TỔNG THỂ CỦA HỆ THỐNG")
+    doc.add_heading("1.3. Tiến độ tại thời điểm báo cáo giữa kỳ", level=2)
+    add_table(doc, ["Hạng mục", "Trạng thái", "Minh chứng"], [
+        ("Kiến trúc SoC và phân vùng bus", "Hoàn thành", "Top dma_mmu_picorv32_soc và project Vivado thống nhất"),
+        ("DMA ba hướng, ba chế độ", "Hoàn thành RTL", "Self-check M2M, S2M, M2S đều PASS"),
+        ("DMA-side IOMMU", "Hoàn thành RTL", "PT/TLB, pseudo-LRU, range/permission fault đều được kiểm"),
+        ("Firmware PicoRV32", "Hoàn thành demo M2M", "CPU lập trình PT/DMA, UART phát S/P, dữ liệu đích khớp"),
+        ("Synthesis và implementation", "Hoàn thành", "Timing 149,992 MHz đạt, WNS dương"),
+        ("Kiểm thử trên board thật", "Chưa thực hiện", "Cần gán chân, clock board, I/O delay và bitstream"),
+    ], [2500, 1900, 4960], font_size=8.8, center_cols={1})
+
+    add_chapter(doc, "CHƯƠNG 2. KIẾN TRÚC TỔNG THỂ CỦA HỆ THỐNG")
     add_figure(doc, IMAGES["integrated"],
                "Hình 2.1. Kiến trúc tích hợp DMA + IOMMU theo các khối RTL chính.",
                width=6.05)
     doc.add_heading("2.1. Phân lớp kiến trúc", level=2)
     add_body(doc,
              "Kiến trúc được chia thành ba mặt phẳng. Control plane chứa CPU, bộ giải mã địa chỉ AXI4-Lite và ngân hàng thanh ghi. Translation/scheduling plane chứa scheduler và IOMMU. Data plane chứa ba data mover, AXI crossbar, RAM và AXI-Stream UART. Cách tách này giúp đường điều khiển không mang payload và cho phép DMA truyền dữ liệu sau khi CPU đã phát lệnh.")
-    # Keep the compact architecture-layer table intact instead of leaving its
-    # repeated header alone at the bottom of the preceding page in Word.
-    doc.add_page_break()
     add_table(doc, ["Mặt phẳng", "Thành phần", "Vai trò"], [
         ("Điều khiển", "PicoRV32, router, dma_axil_regs", "Lập trình descriptor, PT/TLB, đọc trạng thái, nhận IRQ"),
         ("Dịch/lập lịch", "dma_axi_scheduler, dma_iommu_tlb", "Chia lệnh thành chunk, xin dịch VA→PA, kiểm tra quyền, chọn engine"),
@@ -574,14 +636,14 @@ def build_report() -> Path:
     ], [1700, 3000, 4660], center_cols={0})
 
     doc.add_heading("2.2. Luồng điều khiển", level=2)
-    for step in [
+    for idx, step in enumerate([
         "Firmware chạy trên PicoRV32 ghi bảng trang của IOMMU qua vùng thanh ghi 0x1000_0000.",
         "CPU ghi VA nguồn, VA đích, độ dài, hướng truyền, chế độ DMA và kích thước burst.",
         "CPU ghi bit START. Scheduler chốt cấu hình và bắt đầu xử lý lệnh.",
         "Scheduler gửi VA, length và loại truy cập R/W tới IOMMU; chỉ khi nhận allow và PA hợp lệ mới cấp descriptor cho data mover.",
         "Data mover phát giao dịch AXI4-Full hoặc AXI4-Stream. Khi hoàn tất, scheduler cập nhật done/fault; ngân hàng thanh ghi giữ trạng thái và phát IRQ nếu được bật.",
-    ]:
-        add_number(doc, step, decimal_id)
+    ], start=1):
+        add_body(doc, f"{idx}. {step}", align=WD_ALIGN_PARAGRAPH.LEFT, after=4)
 
     doc.add_heading("2.3. Luồng dữ liệu", level=2)
     add_table(doc, ["Hướng", "Đường dữ liệu", "Engine"], [
@@ -590,7 +652,7 @@ def build_report() -> Path:
         ("Memory → Peripheral", "RAM --AXI Read→ AXI-Stream → UART", "axi_dma_rd"),
     ], [1900, 4760, 2700], center_cols={0, 2})
 
-    add_chapter(doc, "3. KIẾN TRÚC VÀ CƠ CHẾ HOẠT ĐỘNG CỦA DMA")
+    add_chapter(doc, "CHƯƠNG 3. KIẾN TRÚC VÀ CƠ CHẾ HOẠT ĐỘNG CỦA DMA")
     add_figure(doc, IMAGES["dma"],
                "Hình 3.1. Sơ đồ DMA do người thiết kế cung cấp. Khi đọc sơ đồ, khối axi_dma_wr phải hiểu là Peripheral/Stream → Memory.",
                width=5.8)
@@ -629,7 +691,7 @@ def build_report() -> Path:
     ]:
         add_bullet(doc, item, bullet_id)
 
-    add_chapter(doc, "4. KIẾN TRÚC VÀ CƠ CHẾ HOẠT ĐỘNG CỦA DMA-SIDE IOMMU")
+    add_chapter(doc, "CHƯƠNG 4. KIẾN TRÚC VÀ CƠ CHẾ HOẠT ĐỘNG CỦA DMA-SIDE IOMMU")
     add_figure(doc, IMAGES["iommu"],
                "Hình 4.1. Kiến trúc IOMMU phục vụ DMA: bảng trang phần mềm, TLB, pseudo-LRU, kiểm tra quyền/range và phản hồi PA.",
                width=6.15)
@@ -646,12 +708,12 @@ def build_report() -> Path:
              "Với AXI address 16 bit và PAGE_SHIFT = 12, mỗi trang có kích thước 4 KiB; VPN và PPN rộng 4 bit. Bảng 16 mục đủ biểu diễn toàn bộ 16 trang của không gian 64 KiB trong cấu hình hiện tại. “Fully associative” nghĩa là VPN yêu cầu được so sánh song song với tất cả mục hợp lệ, không bị cố định vào một set hoặc index.")
 
     doc.add_heading("4.3. Pipeline tra cứu ba trạng thái", level=2)
-    for step in [
+    for idx, step in enumerate([
         "LOOKUP_IDLE: nhận và giữ req_vaddr, req_len và req_write khi ready/valid bắt tay.",
         "LOOKUP_MATCH: so sánh song song TLB và page table, tính end address, kiểm tra overflow và yêu cầu không vượt biên một trang.",
         "LOOKUP_RESP: chọn PPN/quyền đã đăng ký, tạo PA, trả allow hoặc fault; nếu TLB miss nhưng PT hit thì đồng thời fill TLB.",
-    ]:
-        add_number(doc, step, decimal_id)
+    ], start=1):
+        add_body(doc, f"{idx}. {step}", align=WD_ALIGN_PARAGRAPH.LEFT, after=4)
     add_body(doc,
              "Việc tách compare và selected-entry mux qua hai chu kỳ là tối ưu timing quan trọng: đường VPN compare → priority → PPN mux không còn nằm trọn trong một chu kỳ dài.")
 
@@ -669,7 +731,7 @@ def build_report() -> Path:
     add_body(doc,
              "Scheduler bổ sung ngữ cảnh nguồn/đích vào mã lỗi. Ví dụ 0x32 trong test nghĩa là base 0x30 của IOMMU đích cộng với fault permission = 2: DMA muốn ghi vào trang chỉ đọc nên bị từ chối trước khi phát AXI Write.")
 
-    add_chapter(doc, "5. CPU PicoRV32, FIRMWARE, UART VÀ HỆ THỐNG BUS AXI")
+    add_chapter(doc, "CHƯƠNG 5. CPU PicoRV32, FIRMWARE, UART VÀ HỆ THỐNG BUS AXI")
     doc.add_heading("5.1. Vai trò của PicoRV32", level=2)
     add_body(doc,
              "PicoRV32 là bộ xử lý điều khiển 32 bit RISC-V. Trong hệ thống này CPU thực thi firmware từ RAM, khởi tạo dữ liệu, lập trình bảng trang IOMMU, cấu hình DMA, polling trạng thái và phát ký tự qua UART. CPU không tự chép toàn bộ payload sau khi DMA đã chạy. Phiên bản được instantiate là picorv32_axi; các wrapper Wishbone không tham gia hierarchy hiện hành.")
@@ -689,6 +751,14 @@ def build_report() -> Path:
         "SRC=0x4000, DST=0x5000, LENGTH=16, CONFIG=0x00000400",
         "START=1 -> poll STATUS.done -> compare 4 words -> UART 'P'/'F'",
     ])
+    add_body(doc,
+             "Quy trình tạo ảnh chương trình không phải là đổi đuôi tệp. Vitis 2025.1 cung cấp bộ công cụ GNU RISC-V riscv-none-elf. Trình assembler/compiler và linker chuyển soc_demo.S thành tệp thực thi soc_demo.elf; riscv-none-elf-objcopy trích vùng mã thành soc_demo.bin; cuối cùng firmware/tools/makehex.py đóng gói từng nhóm 4 byte theo thứ tự little-endian thành các word hexadecimal trong soc_demo.hex. Khi bắt đầu mô phỏng hoặc cấu hình FPGA, axi_ram.v dùng $readmemh để nạp các word này vào RAM từ địa chỉ reset 0x0000_0000, nhờ đó PicoRV32 có lệnh thật để fetch và thực thi.")
+    add_table(doc, ["Bước", "Công cụ", "Đầu ra và ý nghĩa"], [
+        ("1", "riscv-none-elf-gcc/as + ld", "soc_demo.S → soc_demo.elf; dịch lệnh Assembly RV32I và liên kết địa chỉ"),
+        ("2", "riscv-none-elf-objcopy", "soc_demo.elf → soc_demo.bin; lấy ảnh nhị phân cần nạp vào bộ nhớ"),
+        ("3", "firmware/tools/makehex.py", "soc_demo.bin → soc_demo.hex; biểu diễn mỗi word 32 bit bằng văn bản hex"),
+        ("4", "$readmemh trong AXI RAM", "Nạp soc_demo.hex vào RAM để PicoRV32 fetch và chạy"),
+    ], [900, 2700, 5760], font_size=8.8, center_cols={0})
 
     doc.add_heading("5.3. Bản đồ địa chỉ CPU", level=2)
     add_table(doc, ["Khoảng địa chỉ", "Đích", "Giao tiếp"], [
@@ -708,7 +778,7 @@ def build_report() -> Path:
     add_body(doc,
              "uart_axil_axis kết hợp thanh ghi CPU với bộ chuyển đổi AXI-Stream 32 bit. Ở chiều DMA→UART, một word và TKEEP được tách thành byte serial. Ở chiều UART→DMA, các byte nhận được ghép thành word và phát ra M_AXIS; phần word chưa đủ bốn byte có thể flush. simpleuart_dma thực hiện truyền/nhận 8N1, bộ chia baud, đồng bộ RX và phát hiện overrun.")
 
-    add_chapter(doc, "6. CHỨC NĂNG CÁC TỆP MÃ NGUỒN CHÍNH")
+    add_chapter(doc, "CHƯƠNG 6. CHỨC NĂNG CÁC TỆP MÃ NGUỒN CHÍNH")
     doc.add_heading("6.1. Tệp RTL cấp hệ thống và IP", level=2)
     add_table(doc, ["Tệp", "Chức năng chính", "Quan hệ"], [
         ("dma_mmu_picorv32_soc.sv", "Top tổng thể CPU + router + DMA/IOMMU + UART + system crossbar + RAM", "Top synthesis hiện tại"),
@@ -734,8 +804,6 @@ def build_report() -> Path:
         ("picorv32.v", "Chứa core PicoRV32, picorv32_axi, AXI adapter và PCPI multiplier được dùng."),
     ], [2450, 6910], font_size=9)
 
-    # Start this long table on a fresh page so its header is never orphaned.
-    doc.add_page_break()
     doc.add_heading("6.3. Firmware, testbench, constraint và script", level=2)
     add_table(doc, ["Tệp", "Mục đích"], [
         ("firmware/src/soc_demo.S", "Assembly nguồn chạy thật trên CPU; tạo input, cấu hình và kiểm tra M2M."),
@@ -745,14 +813,18 @@ def build_report() -> Path:
         ("testbench/tb_dma_mmu_picorv32_soc.sv", "Chạy firmware PicoRV32, theo dõi UART và kiểm tra dữ liệu M2M."),
         ("testbench/tb_dma_iommu_picorv32_unified.sv", "Top simulation thống nhất; chờ hai testbench con cùng PASS."),
         ("constraints/dma_mmu_picorv32_soc.xdc", "Clock 6,667 ns và các constraint timing của top SoC."),
-        ("scripts/generate_reports.tcl", "Xuất timing, utilization và các báo cáo sau run."),
+        ("scripts/create_unified_project.tcl", "Tạo project Vivado thống nhất và khai báo đúng synthesis/simulation top."),
+        ("scripts/run_unified_simulation.tcl", "Chạy mô phỏng thống nhất và tạo các log kiểm chứng."),
+        ("scripts/run_unified_implementation.tcl", "Chạy synthesis/implementation, xuất timing, utilization và Fmax."),
+        ("scripts/run_dma_performance_measurements.tcl", "Chạy benchmark hành vi và xuất dma_throughput.log."),
+        ("scripts/report_dma_iommu_fmax.tcl", "Trích đường timing nội bộ riêng của DMA và IOMMU trong full SoC."),
     ], [3150, 6210], font_size=9)
 
-    doc.add_heading("6.4. Các tệp thiết kế cũ hoặc độc lập", level=2)
+    doc.add_heading("6.4. Tổ chức thư mục hiện hành", level=2)
     add_body(doc,
-             "Các tệp dma_core.sv, dma_mmu.sv, dma_mmu_system.sv, dma_mmu_impl_top.sv và dma_mmu_axi_impl_top.sv thuộc các bước thiết kế tối giản/OOC trước đó. Chúng hữu ích để kiểm tra riêng hoặc làm wrapper implementation, nhưng không phải top chức năng của project thống nhất. Top synthesis hiện hành là dma_mmu_picorv32_soc; top simulation là tb_dma_iommu_picorv32_unified.")
+             "Mã đang dùng đã được phân nhóm theo chức năng: src/DMA chứa scheduler và ba data mover; src/IOMMU chứa bảng trang, TLB và pseudo-LRU; src/PicoRV32 chứa CPU và router AXI4-Lite; src/AXI chứa crossbar, arbiter và RAM; src/UART chứa ngoại vi serial/AXI-Stream; src/SoC chứa hai top tích hợp. Firmware, testbench, constraints, scripts và reports được đặt ở các thư mục độc lập. Top synthesis hiện hành là dma_mmu_picorv32_soc; top simulation là tb_dma_iommu_picorv32_unified.")
 
-    add_chapter(doc, "7. PHƯƠNG PHÁP VÀ KẾT QUẢ KIỂM CHỨNG CHỨC NĂNG")
+    add_chapter(doc, "CHƯƠNG 7. PHƯƠNG PHÁP VÀ KẾT QUẢ KIỂM CHỨNG CHỨC NĂNG")
     doc.add_heading("7.1. Nguyên tắc self-checking", level=2)
     add_body(doc,
              "Testbench không chỉ nhìn waveform mà tự so sánh input và output. Mỗi word được kiểm tra tại đúng địa chỉ/beat; sai dữ liệu, sai TLAST, sai số burst, không có khoảng nhường bus hoặc IOMMU cho phép truy cập trái quyền đều làm tăng errors và kết thúc FAIL. File log vì vậy là kết quả do mô phỏng XSim tạo ra, không phải chuỗi PASS được viết tay không điều kiện.")
@@ -776,16 +848,11 @@ def build_report() -> Path:
         ("Kết luận", "CPU đã cấu hình IOMMU và DMA; M2M copy verified; SOC TEST PASSED"),
     ], [2700, 6660])
 
-    # Keep the verification interpretation and its truthfulness note together.
-    doc.add_page_break()
     doc.add_heading("7.4. Ý nghĩa của test thống nhất", level=2)
     add_body(doc,
-             "unified_verification.log ghi DMA/IOMMU AXI component PASSED và PicoRV32 CPU/SoC component PASSED tại 6.532.000 ps, sau đó mới ghi ALL UNIFIED TESTS PASSED. Hai testbench con chạy song song để rút ngắn thời gian và gom kết quả vào một project Vivado duy nhất.")
-    add_callout(doc, "Tính trung thực của kết quả",
-                "Các dòng dữ liệu MATCH và PASS đến từ điều kiện so sánh trong testbench. Riêng mục DMA standalone trong báo cáo throughput là tham chiếu lý thuyết 1 word/clock, không phải một instance DMA độc lập đã được mô phỏng. Báo cáo này luôn ghi rõ sự khác biệt đó.",
-                fill=PALE_GOLD, accent=GOLD)
+             "unified_verification.log ghi DMA/IOMMU AXI component PASSED và PicoRV32 CPU/SoC component PASSED tại 6.532.000 ps, sau đó mới ghi ALL UNIFIED TESTS PASSED. Hai testbench con chạy song song để rút ngắn thời gian và gom kết quả vào một project Vivado duy nhất. Các dòng MATCH/PASS được tạo bởi điều kiện tự kiểm tra; riêng mốc DMA standalone là tham chiếu lý thuyết 1 word/clock, không phải một instance DMA độc lập đã được mô phỏng.")
 
-    add_chapter(doc, "8. KẾT QUẢ SYNTHESIS, IMPLEMENTATION VÀ HIỆU NĂNG")
+    add_chapter(doc, "CHƯƠNG 8. KẾT QUẢ SYNTHESIS, IMPLEMENTATION VÀ HIỆU NĂNG")
     doc.add_heading("8.1. Điều kiện triển khai", level=2)
     add_table(doc, ["Thông số", "Giá trị"], [
         ("Công cụ", "AMD Vivado 2025.1"),
@@ -821,8 +888,6 @@ def build_report() -> Path:
                 "149,992 MHz là tần số đã được constrain và implementation chứng minh đạt. 157,754 MHz là trần ước lượng từ critical period hiện tại, không phải tần số đã chạy lại route và xác nhận. Khi bảo vệ đồ án, nên công bố 150 MHz verified và nêu 157,754 MHz như headroom ước lượng.",
                 fill=PALE_BLUE, accent=BLUE)
 
-    # Keep the two-row per-block timing table together.
-    doc.add_page_break()
     doc.add_heading("8.3. Tần số đường nội bộ DMA và IOMMU", level=2)
     add_table(doc, ["Khối", "Worst slack", "Critical period", "Fmax ước lượng", "Logic levels"], [
         ("DMA core", "+0,328 ns", "6,339 ns", "157,754 MHz", "7"),
@@ -847,10 +912,8 @@ def build_report() -> Path:
 
     doc.add_heading("8.5. Công suất ước lượng", level=2)
     add_body(doc,
-             "Báo cáo power post-route của project thống nhất ước lượng tổng công suất on-chip 0,135 W, gồm 0,064 W dynamic và 0,071 W device static ở nhiệt độ junction 25,7 °C. Đây là ước lượng dựa trên activity mặc định/khai báo của Vivado; muốn số sát phần cứng cần dùng SAIF từ mô phỏng và điều kiện board thực tế.")
+             "Cửa sổ Power của project sau implementation cho thấy tổng công suất on-chip xấp xỉ 0,13 W ở nhiệt độ junction khoảng 25,7 °C. Đây chỉ là ước lượng của Vivado dựa trên activity mặc định hoặc activity đã khai báo, không phải số đo điện năng trên bo mạch. Muốn có kết quả sát phần cứng hơn cần back-annotate SAIF/VCD từ mô phỏng có tải thực, khai báo đúng clock, I/O và điều kiện môi trường của board.")
 
-    # Keep all three throughput cases in one comparison table.
-    doc.add_page_break()
     doc.add_heading("8.6. Thông lượng mô phỏng", level=2)
     add_table(doc, ["Bài test", "Mốc DMA lý thuyết", "Start→Done", "Data window", "AXI full transaction"], [
         ("M2M / Burst", "599,970 MB/s", "119,994 MB/s (40 chu kỳ)", "399,980 MB/s", "Read 436,342; Write 266,653 MB/s"),
@@ -860,7 +923,7 @@ def build_report() -> Path:
     add_body(doc,
              "Mốc 599,970 MB/s được tính từ 32 bit × 149,993 MHz và giả định một word mỗi chu kỳ, không có wait. Trong M2M Burst, các beat dữ liệu thực sự đạt 100% utilization và 599,970 MB/s tức thời; start-to-done thấp hơn vì còn dịch địa chỉ, phát descriptor, latency AR/AW/B và khởi động/kết thúc engine. Cycle-Stealing và Transparent chậm hơn chủ yếu do chính sách: mỗi chunk chỉ một beat, có gap hoặc phải chờ cpu_bus_idle. Đây là đánh đổi thiết kế chứ không phải AXI bị hỏng.")
 
-    add_chapter(doc, "9. ĐÁNH GIÁ, GIỚI HẠN VÀ HƯỚNG PHÁT TRIỂN")
+    add_chapter(doc, "CHƯƠNG 9. ĐÁNH GIÁ, GIỚI HẠN VÀ HƯỚNG PHÁT TRIỂN")
     doc.add_heading("9.1. Điểm đạt được", level=2)
     for item in [
         "Kiến trúc phân tách CPU, DMA, IOMMU, ngoại vi và bus rõ ràng; mỗi chuẩn AXI được dùng đúng vai trò.",
@@ -893,9 +956,23 @@ def build_report() -> Path:
         ("5", "Mở rộng firmware để chạy S2M/M2S qua UART thật và dùng IRQ", "Tăng mức độ kiểm chứng toàn SoC"),
     ], [900, 4900, 3560], center_cols={0})
 
-    doc.add_heading("9.4. Kết luận", level=2)
+    add_chapter(doc, "KẾT LUẬN")
     add_body(doc,
              "Đồ án đã hình thành một SoC thử nghiệm hoàn chỉnh và nhất quán: PicoRV32 cấu hình hệ thống, DMA vận chuyển dữ liệu theo ba hướng và ba chính sách bus, IOMMU dịch/bảo vệ truy cập DMA, UART đóng vai trò ngoại vi duy nhất, còn AXI cung cấp lớp liên kết tiêu chuẩn. Kết quả mô phỏng chứng minh đúng dữ liệu và đúng hành vi điều khiển; kết quả post-route chứng minh thiết kế đạt 149,992 MHz trên XC7A35T với slack dương. Với phạm vi đồ án IP số, thiết kế hiện ở mức tốt và có nền tảng rõ ràng để mở rộng thành DMA đa kênh hoặc IOMMU có page-table walker.")
+
+    add_body(doc,
+             "Ở thời điểm giữa kỳ, phần RTL, firmware demo, self-checking testbench và quy trình Vivado thống nhất đã hoạt động ổn định. Công việc tiếp theo nên tập trung vào kiểm chứng trên bo mạch, đo activity và throughput thực, mở rộng firmware cho hai hướng truyền qua UART, bổ sung performance counter và đánh giá descriptor queue. Những hạng mục này tăng độ hoàn thiện nhưng không làm thay đổi kiến trúc chức năng đã được kiểm chứng trong báo cáo.")
+
+    add_chapter(doc, "TÀI LIỆU THAM KHẢO")
+    for ref in [
+        "[1] AMD, Vivado Design Suite User Guide: Design Analysis and Closure Techniques (UG906), tài liệu về timing, utilization và phương pháp đánh giá implementation.",
+        "[2] Arm, AMBA AXI and ACE Protocol Specification, đặc tả AXI4 và AXI4-Lite; cùng đặc tả AMBA AXI4-Stream cho giao tiếp luồng.",
+        "[3] RISC-V International, The RISC-V Instruction Set Manual, Volume I: Unprivileged ISA, nền tảng tập lệnh RV32I dùng bởi PicoRV32.",
+        "[4] Clifford Wolf, PicoRV32 — A Size-Optimized RISC-V CPU, mã nguồn và tài liệu kiến trúc lõi PicoRV32.",
+        "[5] Alex Forencich, verilog-axi, họ module AXI crossbar, CDMA và DMA làm cơ sở cho các data mover trong thiết kế.",
+        "[6] Mã nguồn RTL, firmware, self-checking testbench, log XSim và report post-route trong thư mục Project_Vivado của đề tài.",
+    ]:
+        add_body(doc, ref, align=WD_ALIGN_PARAGRAPH.LEFT, after=5)
 
     add_chapter(doc, "PHỤ LỤC A. BẢN ĐỒ THANH GHI DMA/IOMMU")
     add_table(doc, ["Offset", "Tên", "R/W", "Chức năng"], [
@@ -930,13 +1007,13 @@ def build_report() -> Path:
         "Synthesis top : dma_mmu_picorv32_soc",
         "Simulation top: tb_dma_iommu_picorv32_unified",
     ])
-    for step in [
+    for idx, step in enumerate([
         "Mở file .xpr bằng Vivado 2025.1.",
         "Chọn Run Simulation → Run Behavioral Simulation để chạy cả hai nhóm kiểm chứng.",
         "Trong Tcl Console gõ run all; kiểm tra ALL UNIFIED CPU/DMA/IOMMU/AXI TESTS PASSED.",
         "Chọn Run Synthesis và Run Implementation. Sau khi hoàn tất, mở Report Timing Summary và Report Utilization.",
-    ]:
-        add_number(doc, step, decimal_id)
+    ], start=1):
+        add_body(doc, f"{idx}. {step}", align=WD_ALIGN_PARAGRAPH.LEFT, after=4)
 
     doc.add_heading("Các file kết quả quan trọng", level=2)
     add_table(doc, ["File", "Nội dung"], [
@@ -956,11 +1033,11 @@ def build_report() -> Path:
 
     # Core properties and save.
     props = doc.core_properties
-    props.title = "Báo cáo thiết kế hệ thống PicoRV32 + DMA + DMA-side IOMMU"
+    props.title = "Báo cáo giữa kỳ thiết kế hệ thống PicoRV32 + DMA + DMA-side IOMMU"
     props.subject = "RTL architecture, verification, synthesis and implementation report"
     props.author = "Nhóm thực hiện đồ án"
     props.keywords = "DMA, IOMMU, PicoRV32, AXI4, UART, Vivado, FPGA"
-    props.comments = "Generated from the project RTL and measured reports."
+    props.comments = "Báo cáo giữa kỳ được đối chiếu với RTL, firmware, testbench và report Vivado của project."
 
     doc.save(OUT)
     return OUT

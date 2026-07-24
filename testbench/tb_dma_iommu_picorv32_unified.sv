@@ -12,7 +12,8 @@ module tb_dma_iommu_picorv32_unified;
     tb_dma_mmu_axi_top #(
         .AUTO_FINISH(1'b0),
         .LOG_PATH("C:/rtl/rtl/Project_Vivado/reports/dma_mmu_axi_test.log"),
-        .PERF_LOG_PATH("C:/rtl/rtl/Project_Vivado/reports/dma_throughput.log")
+        .PERF_LOG_PATH("C:/rtl/rtl/Project_Vivado/reports/dma_throughput.log"),
+        .EDGE_LOG_PATH("C:/rtl/rtl/Project_Vivado/reports/dma_edge_cases.log")
     ) axi_verification (
         .test_done_o(axi_done),
         .test_pass_o(axi_pass)

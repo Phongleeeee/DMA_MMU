@@ -20,7 +20,8 @@ module dma_mmu_axi_top #(
     parameter int PAGE_SHIFT = 12,
     parameter int PT_ENTRIES = 16,
     parameter int TLB_ENTRIES = 4,
-    parameter int AXI_MAX_BURST_LEN = 16
+    parameter int AXI_MAX_BURST_LEN = 16,
+    parameter int DESC_QUEUE_DEPTH = 8
 ) (
     input  logic                         aclk,
     input  logic                         aresetn,
@@ -121,17 +122,84 @@ module dma_mmu_axi_top #(
     // ---------------------------------------------------------------------
     // AXI-Lite registers
     // ---------------------------------------------------------------------
-    logic cfg_start;
-    logic [AXI_ADDR_WIDTH-1:0] cfg_src_vaddr;
-    logic [AXI_ADDR_WIDTH-1:0] cfg_dst_vaddr;
-    logic [LEN_WIDTH-1:0] cfg_length_bytes;
-    logic [1:0] cfg_transfer_type;
-    logic [1:0] cfg_dma_mode;
-    logic [7:0] cfg_burst_words;
+    logic legacy_cfg_start;
+    logic [AXI_ADDR_WIDTH-1:0] legacy_cfg_src_vaddr;
+    logic [AXI_ADDR_WIDTH-1:0] legacy_cfg_dst_vaddr;
+    logic [LEN_WIDTH-1:0] legacy_cfg_length_bytes;
+    logic [1:0] legacy_cfg_transfer_type;
+    logic [1:0] legacy_cfg_dma_mode;
+    logic [7:0] legacy_cfg_burst_words;
+    logic scheduler_cfg_start;
+    logic [AXI_ADDR_WIDTH-1:0] scheduler_cfg_src_vaddr;
+    logic [AXI_ADDR_WIDTH-1:0] scheduler_cfg_dst_vaddr;
+    logic [LEN_WIDTH-1:0] scheduler_cfg_length_bytes;
+    logic [1:0] scheduler_cfg_transfer_type;
+    logic [1:0] scheduler_cfg_dma_mode;
+    logic [7:0] scheduler_cfg_burst_words;
+    // Compatibility/debug alias retained for existing waveform scripts and
+    // performance monitors.  It now covers both legacy and queued launches.
+    wire cfg_start = scheduler_cfg_start;
     logic dma_busy;
     logic dma_done;
     logic dma_fault;
     logic [7:0] dma_fault_code;
+    logic control_busy;
+
+    logic desc_push;
+    logic [AXI_ADDR_WIDTH-1:0] desc_push_src;
+    logic [AXI_ADDR_WIDTH-1:0] desc_push_dst;
+    logic [LEN_WIDTH-1:0] desc_push_len;
+    logic [1:0] desc_push_type;
+    logic [1:0] desc_push_mode;
+    logic [7:0] desc_push_burst;
+    logic desc_push_irq;
+    logic [7:0] desc_push_id;
+    logic [AXI_ADDR_WIDTH-1:0] desc_push_next;
+    logic desc_flush;
+    logic desc_resume;
+    logic desc_pause;
+    logic desc_push_rejected;
+    logic [3:0] desc_queue_count;
+    logic desc_queue_empty;
+    logic desc_queue_full;
+    logic desc_queue_valid;
+    logic desc_queue_pop;
+    logic [AXI_ADDR_WIDTH-1:0] desc_head_src;
+    logic [AXI_ADDR_WIDTH-1:0] desc_head_dst;
+    logic [LEN_WIDTH-1:0] desc_head_len;
+    logic [1:0] desc_head_type;
+    logic [1:0] desc_head_mode;
+    logic [7:0] desc_head_burst;
+    logic desc_head_irq;
+    logic [7:0] desc_head_id;
+    logic [AXI_ADDR_WIDTH-1:0] desc_head_next;
+
+    logic completion_pop;
+    logic completion_push;
+    logic completion_valid;
+    logic completion_empty;
+    logic completion_full;
+    logic [3:0] completion_count;
+    logic [7:0] completion_id;
+    logic completion_done;
+    logic completion_fault;
+    logic [7:0] completion_fault_code;
+    logic [LEN_WIDTH-1:0] completion_bytes;
+    logic [31:0] completion_total_q;
+
+    logic queue_active_q;
+    logic queue_launch_pending_q;
+    logic queue_halted_q;
+    logic queue_paused_q;
+    logic [AXI_ADDR_WIDTH-1:0] active_src_q;
+    logic [AXI_ADDR_WIDTH-1:0] active_dst_q;
+    logic [LEN_WIDTH-1:0] active_len_q;
+    logic [1:0] active_type_q;
+    logic [1:0] active_mode_q;
+    logic [7:0] active_burst_q;
+    logic active_irq_q;
+    logic [7:0] active_id_q;
+    logic [AXI_ADDR_WIDTH-1:0] active_next_q;
 
     logic pt_write;
     logic [$clog2(PT_ENTRIES)-1:0] pt_index;
@@ -172,18 +240,48 @@ module dma_mmu_axi_top #(
         .s_axil_rresp,
         .s_axil_rvalid,
         .s_axil_rready,
-        .cfg_start_o(cfg_start),
-        .cfg_src_vaddr_o(cfg_src_vaddr),
-        .cfg_dst_vaddr_o(cfg_dst_vaddr),
-        .cfg_length_bytes_o(cfg_length_bytes),
-        .cfg_transfer_type_o(cfg_transfer_type),
-        .cfg_dma_mode_o(cfg_dma_mode),
-        .cfg_burst_words_o(cfg_burst_words),
-        .dma_busy_i(dma_busy),
+        .cfg_start_o(legacy_cfg_start),
+        .cfg_src_vaddr_o(legacy_cfg_src_vaddr),
+        .cfg_dst_vaddr_o(legacy_cfg_dst_vaddr),
+        .cfg_length_bytes_o(legacy_cfg_length_bytes),
+        .cfg_transfer_type_o(legacy_cfg_transfer_type),
+        .cfg_dma_mode_o(legacy_cfg_dma_mode),
+        .cfg_burst_words_o(legacy_cfg_burst_words),
+        .dma_busy_i(control_busy),
         .dma_done_i(dma_done),
         .dma_fault_i(dma_fault),
         .dma_fault_code_i(dma_fault_code),
+        .dma_done_irq_i(queue_active_q ? active_irq_q : 1'b1),
         .irq_o,
+        .desc_push_o(desc_push),
+        .desc_src_addr_o(desc_push_src),
+        .desc_dst_addr_o(desc_push_dst),
+        .desc_length_o(desc_push_len),
+        .desc_transfer_type_o(desc_push_type),
+        .desc_dma_mode_o(desc_push_mode),
+        .desc_burst_words_o(desc_push_burst),
+        .desc_irq_o(desc_push_irq),
+        .desc_id_o(desc_push_id),
+        .desc_next_addr_o(desc_push_next),
+        .desc_flush_o(desc_flush),
+        .desc_resume_o(desc_resume),
+        .desc_pause_o(desc_pause),
+        .desc_push_rejected_i(desc_push_rejected),
+        .desc_queue_count_i(desc_queue_count),
+        .desc_queue_empty_i(desc_queue_empty),
+        .desc_queue_full_i(desc_queue_full),
+        .desc_queue_active_i(queue_active_q || queue_launch_pending_q),
+        .desc_queue_halted_i(queue_halted_q),
+        .desc_queue_paused_i(queue_paused_q),
+        .completion_pop_o(completion_pop),
+        .completion_valid_i(completion_valid),
+        .completion_count_i(completion_count),
+        .completion_id_i(completion_id),
+        .completion_done_i(completion_done),
+        .completion_fault_i(completion_fault),
+        .completion_fault_code_i(completion_fault_code),
+        .completion_bytes_i(completion_bytes),
+        .completion_total_i(completion_total_q),
         .pt_write_o(pt_write),
         .pt_index_o(pt_index),
         .pt_vpn_o(pt_vpn),
@@ -195,6 +293,163 @@ module dma_mmu_axi_top #(
         .tlb_hit_count_i(tlb_hit_count),
         .tlb_miss_count_i(tlb_miss_count)
     );
+
+    // ---------------------------------------------------------------------
+    // Descriptor and completion queues
+    // ---------------------------------------------------------------------
+    dma_descriptor_fifo #(
+        .ADDR_WIDTH(AXI_ADDR_WIDTH),
+        .LEN_WIDTH(LEN_WIDTH),
+        .DEPTH(DESC_QUEUE_DEPTH),
+        .ID_WIDTH(8)
+    ) descriptor_fifo_inst (
+        .clk_i(aclk),
+        .rst_ni(aresetn),
+        .flush_i(desc_flush),
+        .push_i(desc_push),
+        .push_src_addr_i(desc_push_src),
+        .push_dst_addr_i(desc_push_dst),
+        .push_length_i(desc_push_len),
+        .push_transfer_type_i(desc_push_type),
+        .push_dma_mode_i(desc_push_mode),
+        .push_burst_words_i(desc_push_burst),
+        .push_irq_i(desc_push_irq),
+        .push_id_i(desc_push_id),
+        .push_next_desc_i(desc_push_next),
+        .push_accepted_o(),
+        .push_rejected_o(desc_push_rejected),
+        .pop_i(desc_queue_pop),
+        .valid_o(desc_queue_valid),
+        .src_addr_o(desc_head_src),
+        .dst_addr_o(desc_head_dst),
+        .length_o(desc_head_len),
+        .transfer_type_o(desc_head_type),
+        .dma_mode_o(desc_head_mode),
+        .burst_words_o(desc_head_burst),
+        .irq_o(desc_head_irq),
+        .id_o(desc_head_id),
+        .next_desc_o(desc_head_next),
+        .empty_o(desc_queue_empty),
+        .full_o(desc_queue_full),
+        .count_o(desc_queue_count)
+    );
+
+    assign completion_push = queue_active_q && (dma_done || dma_fault);
+
+    dma_completion_fifo #(
+        .LEN_WIDTH(LEN_WIDTH),
+        .DEPTH(DESC_QUEUE_DEPTH),
+        .ID_WIDTH(8)
+    ) completion_fifo_inst (
+        .clk_i(aclk),
+        .rst_ni(aresetn),
+        .flush_i(1'b0),
+        .push_i(completion_push),
+        .push_id_i(active_id_q),
+        .push_done_i(dma_done),
+        .push_fault_i(dma_fault),
+        .push_fault_code_i(dma_fault_code),
+        .push_bytes_i(dma_done ? active_len_q : '0),
+        .pop_i(completion_pop),
+        .valid_o(completion_valid),
+        .id_o(completion_id),
+        .done_o(completion_done),
+        .fault_o(completion_fault),
+        .fault_code_o(completion_fault_code),
+        .bytes_o(completion_bytes),
+        .empty_o(completion_empty),
+        .full_o(completion_full),
+        .count_o(completion_count)
+    );
+
+    assign control_busy = dma_busy || queue_active_q
+                        || queue_launch_pending_q || !desc_queue_empty;
+
+    // Pop and register a descriptor only when the scheduler and completion
+    // path can both accept it.  Registering the FIFO head also breaks the
+    // long AXI-Lite/FIFO-to-scheduler timing path.
+    assign desc_queue_pop = desc_queue_valid
+                          && !queue_active_q
+                          && !queue_launch_pending_q
+                          && !queue_halted_q
+                          && !queue_paused_q
+                          && !completion_full
+                          && !dma_busy && !dma_done && !dma_fault
+                          && !legacy_cfg_start;
+
+    always_ff @(posedge aclk or negedge aresetn) begin
+        if (!aresetn) begin
+            queue_active_q <= 1'b0;
+            queue_launch_pending_q <= 1'b0;
+            queue_halted_q <= 1'b0;
+            queue_paused_q <= 1'b0;
+            active_src_q <= '0;
+            active_dst_q <= '0;
+            active_len_q <= '0;
+            active_type_q <= '0;
+            active_mode_q <= '0;
+            active_burst_q <= '0;
+            active_irq_q <= 1'b0;
+            active_id_q <= '0;
+            active_next_q <= '0;
+            completion_total_q <= '0;
+        end else begin
+            if (desc_pause)
+                queue_paused_q <= 1'b1;
+            if (desc_resume) begin
+                queue_halted_q <= 1'b0;
+                queue_paused_q <= 1'b0;
+            end
+            if (desc_flush) begin
+                queue_halted_q <= 1'b0;
+                queue_paused_q <= 1'b0;
+            end
+
+            if (desc_queue_pop) begin
+                active_src_q <= desc_head_src;
+                active_dst_q <= desc_head_dst;
+                active_len_q <= desc_head_len;
+                active_type_q <= desc_head_type;
+                active_mode_q <= desc_head_mode;
+                active_burst_q <= desc_head_burst;
+                active_irq_q <= desc_head_irq;
+                active_id_q <= desc_head_id;
+                active_next_q <= desc_head_next;
+                queue_active_q <= 1'b1;
+                queue_launch_pending_q <= 1'b1;
+            end else if (queue_launch_pending_q) begin
+                queue_launch_pending_q <= 1'b0;
+            end
+
+            if (completion_push) begin
+                completion_total_q <= completion_total_q + 1'b1;
+                queue_active_q <= 1'b0;
+                if (dma_fault)
+                    queue_halted_q <= 1'b1;
+            end
+        end
+    end
+
+    assign scheduler_cfg_start = legacy_cfg_start
+                               || queue_launch_pending_q;
+    assign scheduler_cfg_src_vaddr = queue_active_q
+                                   ? active_src_q
+                                   : legacy_cfg_src_vaddr;
+    assign scheduler_cfg_dst_vaddr = queue_active_q
+                                   ? active_dst_q
+                                   : legacy_cfg_dst_vaddr;
+    assign scheduler_cfg_length_bytes = queue_active_q
+                                      ? active_len_q
+                                      : legacy_cfg_length_bytes;
+    assign scheduler_cfg_transfer_type = queue_active_q
+                                       ? active_type_q
+                                       : legacy_cfg_transfer_type;
+    assign scheduler_cfg_dma_mode = queue_active_q
+                                  ? active_mode_q
+                                  : legacy_cfg_dma_mode;
+    assign scheduler_cfg_burst_words = queue_active_q
+                                     ? active_burst_q
+                                     : legacy_cfg_burst_words;
 
     // ---------------------------------------------------------------------
     // IOMMU and scheduler
@@ -271,13 +526,13 @@ module dma_mmu_axi_top #(
     ) scheduler_inst (
         .clk_i(aclk),
         .rst_ni(aresetn),
-        .cfg_start_i(cfg_start),
-        .cfg_transfer_type_i(cfg_transfer_type),
-        .cfg_dma_mode_i(cfg_dma_mode),
-        .cfg_burst_words_i(cfg_burst_words),
-        .cfg_src_vaddr_i(cfg_src_vaddr),
-        .cfg_dst_vaddr_i(cfg_dst_vaddr),
-        .cfg_length_bytes_i(cfg_length_bytes),
+        .cfg_start_i(scheduler_cfg_start),
+        .cfg_transfer_type_i(scheduler_cfg_transfer_type),
+        .cfg_dma_mode_i(scheduler_cfg_dma_mode),
+        .cfg_burst_words_i(scheduler_cfg_burst_words),
+        .cfg_src_vaddr_i(scheduler_cfg_src_vaddr),
+        .cfg_dst_vaddr_i(scheduler_cfg_dst_vaddr),
+        .cfg_length_bytes_i(scheduler_cfg_length_bytes),
         .cpu_bus_idle_i,
         .translation_invalidate_i(pt_write || tlb_invalidate),
         .busy_o(dma_busy),
@@ -543,8 +798,9 @@ module dma_mmu_axi_top #(
         if (!aresetn) begin
             m2s_bytes_remaining_q <= '0;
         end else begin
-            if (cfg_start && cfg_transfer_type == 2'd2)
-                m2s_bytes_remaining_q <= cfg_length_bytes;
+            if (scheduler_cfg_start
+                    && scheduler_cfg_transfer_type == 2'd2)
+                m2s_bytes_remaining_q <= scheduler_cfg_length_bytes;
             else if (rd_tvalid && rd_tready
                      && m2s_bytes_remaining_q >= AXI_STRB_WIDTH)
                 m2s_bytes_remaining_q <= m2s_bytes_remaining_q

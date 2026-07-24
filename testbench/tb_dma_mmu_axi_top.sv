@@ -3,7 +3,8 @@
 module tb_dma_mmu_axi_top #(
     parameter bit AUTO_FINISH = 1'b1,
     parameter LOG_PATH = "C:/rtl/rtl/Project_Vivado/reports/dma_mmu_axi_test.log",
-    parameter PERF_LOG_PATH = "C:/rtl/rtl/Project_Vivado/reports/dma_throughput.log"
+    parameter PERF_LOG_PATH = "C:/rtl/rtl/Project_Vivado/reports/dma_throughput.log",
+    parameter EDGE_LOG_PATH = "C:/rtl/rtl/Project_Vivado/reports/dma_edge_cases.log"
 ) (
     output logic test_done_o,
     output logic test_pass_o
@@ -173,6 +174,7 @@ module tb_dma_mmu_axi_top #(
     integer errors = 0;
     integer log_fd;
     integer perf_log_fd;
+    integer edge_log_fd;
     integer aw_count;
     integer ar_count;
     integer max_awlen;
@@ -182,6 +184,18 @@ module tb_dma_mmu_axi_top #(
     logic [31:0] stream_out [0:31];
     integer stream_out_count;
     integer stream_out_last_count;
+    integer cfg_start_pulse_count;
+
+    // D01-D09 summary values.  Fmax is not mode-dependent; these arrays hold
+    // behavioral latency/throughput and protocol characteristics only.
+    longint unsigned matrix_command_cycles [1:9];
+    real matrix_command_mbps [1:9];
+    integer matrix_ar_transactions [1:9];
+    integer matrix_aw_transactions [1:9];
+    integer matrix_max_arlen [1:9];
+    integer matrix_max_awlen [1:9];
+    integer matrix_gap_cycles [1:9];
+    integer matrix_transparent_wait_cycles [1:9];
 
     // Performance monitor.  It observes only existing valid/ready handshakes;
     // therefore it does not change the RTL or the measured implementation.
@@ -212,6 +226,16 @@ module tb_dma_mmu_axi_top #(
     longint unsigned perf_axis_in_last_cycle;
     longint unsigned perf_axis_out_first_cycle;
     longint unsigned perf_axis_out_last_cycle;
+    integer perf_max_arlen;
+    integer perf_max_awlen;
+    integer perf_gap_cycles;
+    integer perf_transparent_wait_cycles;
+    integer perf_axi_ar_stall_cycles;
+    integer perf_axi_aw_stall_cycles;
+    integer perf_axi_w_stall_cycles;
+    reg [15:0] force_iommu_vaddr;
+    reg [19:0] force_iommu_length;
+    reg force_iommu_write;
 
     function automatic integer keep_bytes(input logic [3:0] keep);
         begin
@@ -226,8 +250,11 @@ module tb_dma_mmu_axi_top #(
             perf_seen_done <= 1'b0;
             perf_dma_start_cycle <= 0;
             perf_dma_done_cycle <= 0;
+            cfg_start_pulse_count <= 0;
         end else begin
             perf_cycle_count <= perf_cycle_count + 1;
+            if (dut.cfg_start)
+                cfg_start_pulse_count <= cfg_start_pulse_count + 1;
             if (perf_window) begin
                 if (dut.cfg_start) begin
                     perf_seen_start <= 1'b1;
@@ -243,12 +270,34 @@ module tb_dma_mmu_axi_top #(
                     if (perf_bus_ar_transactions == 0)
                         perf_bus_r_txn_first_cycle <= perf_cycle_count;
                     perf_bus_ar_transactions <= perf_bus_ar_transactions + 1;
+                    if (m_axi_arlen > perf_max_arlen)
+                        perf_max_arlen <= m_axi_arlen;
                 end
                 if (m_axi_awvalid && m_axi_awready) begin
                     if (perf_bus_aw_transactions == 0)
                         perf_bus_w_txn_first_cycle <= perf_cycle_count;
                     perf_bus_aw_transactions <= perf_bus_aw_transactions + 1;
+                    if (m_axi_awlen > perf_max_awlen)
+                        perf_max_awlen <= m_axi_awlen;
                 end
+
+                // Scheduler state encoding is declared in dma_axi_scheduler:
+                // ST_PREPARE=1 and ST_GAP=10.  These counters verify the mode
+                // behavior without influencing any ready/valid signal.
+                if (dut.scheduler_inst.state_q == 4'd10)
+                    perf_gap_cycles <= perf_gap_cycles + 1;
+                if (dut.dma_busy
+                    && dut.scheduler_inst.dma_mode_q == 2'd2
+                    && !cpu_bus_idle)
+                    perf_transparent_wait_cycles
+                        <= perf_transparent_wait_cycles + 1;
+
+                if (m_axi_arvalid && !m_axi_arready)
+                    perf_axi_ar_stall_cycles <= perf_axi_ar_stall_cycles + 1;
+                if (m_axi_awvalid && !m_axi_awready)
+                    perf_axi_aw_stall_cycles <= perf_axi_aw_stall_cycles + 1;
+                if (m_axi_wvalid && !m_axi_wready)
+                    perf_axi_w_stall_cycles <= perf_axi_w_stall_cycles + 1;
 
                 if (m_axi_rvalid && m_axi_rready) begin
                     if (perf_bus_r_bytes == 0)
@@ -312,13 +361,21 @@ module tb_dma_mmu_axi_top #(
             perf_axis_in_last_cycle = 0;
             perf_axis_out_first_cycle = 0;
             perf_axis_out_last_cycle = 0;
+            perf_max_arlen = 0;
+            perf_max_awlen = 0;
+            perf_gap_cycles = 0;
+            perf_transparent_wait_cycles = 0;
+            perf_axi_ar_stall_cycles = 0;
+            perf_axi_aw_stall_cycles = 0;
+            perf_axi_w_stall_cycles = 0;
         end
     endtask
 
     task automatic perf_end_and_log(
         input string test_name,
         input [1:0] transfer_type,
-        input integer payload_bytes
+        input integer payload_bytes,
+        input integer matrix_id
     );
         longint unsigned command_cycles;
         longint unsigned source_first;
@@ -441,6 +498,20 @@ module tb_dma_mmu_axi_top #(
                                 ? 100.0*(dma_standalone_mbps-command_mbps)
                                   /dma_standalone_mbps : 0.0;
 
+            if (matrix_id >= 1 && matrix_id <= 9) begin
+                matrix_command_cycles[matrix_id] = command_cycles;
+                matrix_command_mbps[matrix_id] = command_mbps;
+                matrix_ar_transactions[matrix_id]
+                    = perf_bus_ar_transactions;
+                matrix_aw_transactions[matrix_id]
+                    = perf_bus_aw_transactions;
+                matrix_max_arlen[matrix_id] = perf_max_arlen;
+                matrix_max_awlen[matrix_id] = perf_max_awlen;
+                matrix_gap_cycles[matrix_id] = perf_gap_cycles;
+                matrix_transparent_wait_cycles[matrix_id]
+                    = perf_transparent_wait_cycles;
+            end
+
             if (perf_log_fd != 0) begin
                 $fdisplay(perf_log_fd,
                     "------------------------------------------------------------");
@@ -491,6 +562,9 @@ module tb_dma_mmu_axi_top #(
                 $fdisplay(perf_log_fd,
                     "    AXI-Stream IN=%0d bytes | AXI-Stream OUT=%0d bytes",
                     perf_axis_in_bytes, perf_axis_out_bytes);
+                $fdisplay(perf_log_fd,
+                    "[D] MODE TIMING CHECK: scheduler_gap_cycles=%0d transparent_cpu_busy_wait_cycles=%0d",
+                    perf_gap_cycles, perf_transparent_wait_cycles);
             end
         end
     endtask
@@ -558,6 +632,30 @@ module tb_dma_mmu_axi_top #(
             $display("ERROR: %s", msg);
             if (log_fd != 0)
                 $fdisplay(log_fd, "[%0t] ERROR: %s", $time, msg);
+        end
+    endtask
+
+    task automatic edge_result(
+        input bit condition,
+        input string test_id,
+        input string detail
+    );
+        begin
+            if (condition) begin
+                $display("PASS %s: %s", test_id, detail);
+                if (edge_log_fd != 0)
+                    $fdisplay(edge_log_fd, "[%0t] PASS %-8s %s",
+                              $time, test_id, detail);
+            end else begin
+                errors = errors + 1;
+                $display("ERROR %s: %s", test_id, detail);
+                if (log_fd != 0)
+                    $fdisplay(log_fd, "[%0t] ERROR %s: %s",
+                              $time, test_id, detail);
+                if (edge_log_fd != 0)
+                    $fdisplay(edge_log_fd, "[%0t] FAIL %-8s %s",
+                              $time, test_id, detail);
+            end
         end
     endtask
 
@@ -660,11 +758,91 @@ module tb_dma_mmu_axi_top #(
         end
     endtask
 
-    task automatic send_peripheral_frame(input integer count);
+    task automatic enqueue_descriptor(
+        input [15:0] src,
+        input [15:0] dst,
+        input [15:0] length,
+        input [1:0] transfer_type,
+        input [1:0] dma_mode,
+        input [7:0] burst_words,
+        input bit irq_enable,
+        input [7:0] desc_id,
+        input [15:0] next_desc
+    );
+        begin
+            axil_write(8'h40, src);
+            axil_write(8'h44, dst);
+            axil_write(8'h48, length);
+            axil_write(8'h4c, {16'd0, burst_words, 4'd0,
+                               dma_mode, transfer_type});
+            axil_write(8'h50, {16'd0, desc_id, 7'd0, irq_enable});
+            axil_write(8'h54, next_desc);
+            axil_write(8'h58, 32'h0000_0001);
+        end
+    endtask
+
+    task automatic pop_completion(
+        output [31:0] completion_status,
+        output [31:0] transferred_bytes
+    );
+        begin
+            axil_read(8'h60, completion_status);
+            axil_read(8'h64, transferred_bytes);
+            if (!completion_status[0])
+                fail("completion FIFO unexpectedly empty");
+            else
+                axil_write(8'h68, 32'h0000_0001);
+        end
+    endtask
+
+    task automatic configure_dma(
+        input [15:0] src,
+        input [15:0] dst,
+        input [19:0] length,
+        input [1:0] transfer_type,
+        input [1:0] dma_mode,
+        input [7:0] burst_words
+    );
+        begin
+            axil_write(8'h00, 32'h0000_0002);
+            axil_write(8'h08, src);
+            axil_write(8'h0c, dst);
+            axil_write(8'h10, length);
+            axil_write(8'h14, {16'd0, burst_words, 4'd0,
+                               dma_mode, transfer_type});
+        end
+    endtask
+
+    task automatic start_dma;
+        begin
+            axil_write(8'h00, 32'h0000_0001);
+        end
+    endtask
+
+    task automatic wait_dma(output [31:0] final_status);
+        integer timeout;
+        reg [31:0] poll_status;
+        begin
+            poll_status = 0;
+            timeout = 0;
+            while (!poll_status[1] && !poll_status[2] && timeout < 5000) begin
+                axil_read(8'h04, poll_status);
+                timeout = timeout + 1;
+            end
+            if (timeout >= 5000)
+                fail("DMA timeout");
+            final_status = poll_status;
+        end
+    endtask
+
+    task automatic send_peripheral_frame_pattern(
+        input integer count,
+        input [31:0] base_data
+    );
         begin
             for (int n = 0; n < count; n++) begin
                 @(posedge clk);
-                s_axis_tdata <= 32'hd100_0000 + n;
+                s_axis_tdata <= base_data + n;
                 s_axis_tkeep <= 4'hf;
                 s_axis_tlast <= (n == count-1);
                 s_axis_tvalid <= 1'b1;
@@ -677,11 +855,166 @@ module tb_dma_mmu_axi_top #(
         end
     endtask
 
+    task automatic send_peripheral_frame(input integer count);
+        begin
+            send_peripheral_frame_pattern(count, 32'hd100_0000);
+        end
+    endtask
+
+    // Drive the IOMMU request port directly only while the DMA scheduler is
+    // idle.  This isolates range, TLB, invalidate, and replacement behavior
+    // without bypassing any logic inside dma_iommu_tlb.
+    task automatic direct_iommu_lookup(
+        input [15:0] vaddr,
+        input [19:0] length,
+        input bit write_access,
+        output bit allow,
+        output [15:0] paddr,
+        output [2:0] fault_code
+    );
+        integer timeout;
+        begin
+            while (dut.dma_busy)
+                @(negedge clk);
+            @(negedge clk);
+            force_iommu_vaddr = vaddr;
+            force_iommu_length = length;
+            force_iommu_write = write_access;
+            force dut.iommu_req_vaddr = force_iommu_vaddr;
+            force dut.iommu_req_len = force_iommu_length;
+            force dut.iommu_req_write = force_iommu_write;
+            force dut.iommu_req_valid = 1'b1;
+            timeout = 0;
+            while (!dut.iommu_req_ready && timeout < 50) begin
+                @(negedge clk);
+                timeout = timeout + 1;
+            end
+            @(posedge clk);
+            @(negedge clk);
+            force dut.iommu_req_valid = 1'b0;
+            timeout = 0;
+            while (!dut.iommu_resp_valid && timeout < 50) begin
+                @(negedge clk);
+                timeout = timeout + 1;
+            end
+            allow = dut.iommu_resp_allow;
+            paddr = dut.iommu_resp_paddr;
+            fault_code = dut.iommu_resp_fault;
+            release dut.iommu_req_valid;
+            release dut.iommu_req_vaddr;
+            release dut.iommu_req_len;
+            release dut.iommu_req_write;
+            if (timeout >= 50)
+                fail("Direct IOMMU lookup timeout");
+        end
+    endtask
+
+    task automatic log_matrix_summary;
+        begin
+            if (perf_log_fd != 0) begin
+                $fdisplay(perf_log_fd,
+                    "============================================================");
+                $fdisplay(perf_log_fd,
+                    "D01-D09 TIMING AND THROUGHPUT SUMMARY");
+                $fdisplay(perf_log_fd,
+                    "ID  DIRECTION  MODE          CYCLES  MB/s     AR AW ARLEN AWLEN GAP CPU-WAIT");
+                $fdisplay(perf_log_fd,
+                    "D01 M2M        BURST         %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[1], matrix_command_mbps[1],
+                    matrix_ar_transactions[1], matrix_aw_transactions[1],
+                    matrix_max_arlen[1], matrix_max_awlen[1],
+                    matrix_gap_cycles[1], matrix_transparent_wait_cycles[1]);
+                $fdisplay(perf_log_fd,
+                    "D02 M2M        CYCLE-STEAL   %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[2], matrix_command_mbps[2],
+                    matrix_ar_transactions[2], matrix_aw_transactions[2],
+                    matrix_max_arlen[2], matrix_max_awlen[2],
+                    matrix_gap_cycles[2], matrix_transparent_wait_cycles[2]);
+                $fdisplay(perf_log_fd,
+                    "D03 M2M        TRANSPARENT   %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[3], matrix_command_mbps[3],
+                    matrix_ar_transactions[3], matrix_aw_transactions[3],
+                    matrix_max_arlen[3], matrix_max_awlen[3],
+                    matrix_gap_cycles[3], matrix_transparent_wait_cycles[3]);
+                $fdisplay(perf_log_fd,
+                    "D04 S2M        BURST         %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[4], matrix_command_mbps[4],
+                    matrix_ar_transactions[4], matrix_aw_transactions[4],
+                    matrix_max_arlen[4], matrix_max_awlen[4],
+                    matrix_gap_cycles[4], matrix_transparent_wait_cycles[4]);
+                $fdisplay(perf_log_fd,
+                    "D05 S2M        CYCLE-STEAL   %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[5], matrix_command_mbps[5],
+                    matrix_ar_transactions[5], matrix_aw_transactions[5],
+                    matrix_max_arlen[5], matrix_max_awlen[5],
+                    matrix_gap_cycles[5], matrix_transparent_wait_cycles[5]);
+                $fdisplay(perf_log_fd,
+                    "D06 S2M        TRANSPARENT   %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[6], matrix_command_mbps[6],
+                    matrix_ar_transactions[6], matrix_aw_transactions[6],
+                    matrix_max_arlen[6], matrix_max_awlen[6],
+                    matrix_gap_cycles[6], matrix_transparent_wait_cycles[6]);
+                $fdisplay(perf_log_fd,
+                    "D07 M2S        BURST         %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[7], matrix_command_mbps[7],
+                    matrix_ar_transactions[7], matrix_aw_transactions[7],
+                    matrix_max_arlen[7], matrix_max_awlen[7],
+                    matrix_gap_cycles[7], matrix_transparent_wait_cycles[7]);
+                $fdisplay(perf_log_fd,
+                    "D08 M2S        CYCLE-STEAL   %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[8], matrix_command_mbps[8],
+                    matrix_ar_transactions[8], matrix_aw_transactions[8],
+                    matrix_max_arlen[8], matrix_max_awlen[8],
+                    matrix_gap_cycles[8], matrix_transparent_wait_cycles[8]);
+                $fdisplay(perf_log_fd,
+                    "D09 M2S        TRANSPARENT   %6d %8.3f %2d %2d %5d %5d %3d %8d",
+                    matrix_command_cycles[9], matrix_command_mbps[9],
+                    matrix_ar_transactions[9], matrix_aw_transactions[9],
+                    matrix_max_arlen[9], matrix_max_awlen[9],
+                    matrix_gap_cycles[9], matrix_transparent_wait_cycles[9]);
+                $fdisplay(perf_log_fd,
+                    "NOTE: Burst must use multi-beat AXI; Cycle-Stealing must show GAP cycles; Transparent must show CPU-WAIT cycles.");
+            end
+        end
+    endtask
+
     reg [31:0] status;
     reg [31:0] hit_count;
     reg [31:0] miss_count;
+    reg [31:0] hit_before;
+    reg [31:0] miss_before;
+    bit iommu_allow;
+    reg [15:0] iommu_paddr;
+    reg [2:0] iommu_fault;
+    reg backpressure_held_ok;
+    reg [31:0] backpressure_data;
     integer aw_before;
     integer ar_before;
+    integer start_before;
+    integer queue_irq_rise_count;
+    integer queue_irq_before;
+    reg irq_previous;
+    reg [7:0] queue_irq_active_id;
+    reg [31:0] queue_status;
+    reg [31:0] completion_status;
+    reg [31:0] completion_transferred_bytes;
+    integer queue_timeout;
+
+    // Record which queued descriptor actually caused the externally visible
+    // interrupt.  This verifies that per-descriptor IRQ suppression works.
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            irq_previous <= 1'b0;
+            queue_irq_rise_count <= 0;
+            queue_irq_active_id <= 0;
+        end else begin
+            irq_previous <= irq;
+            if (irq && !irq_previous) begin
+                queue_irq_rise_count <= queue_irq_rise_count + 1;
+                queue_irq_active_id <= dut.active_id_q;
+            end
+        end
+    end
 
     initial begin : axi_test_sequence
         test_done_o = 1'b0;
@@ -704,6 +1037,25 @@ module tb_dma_mmu_axi_top #(
                 $finish;
             disable axi_test_sequence;
         end
+        edge_log_fd = $fopen(EDGE_LOG_PATH, "w");
+        if (edge_log_fd == 0) begin
+            $display("Cannot open DMA edge-case log");
+            $fclose(perf_log_fd);
+            $fclose(log_fd);
+            perf_log_fd = 0;
+            log_fd = 0;
+            test_done_o = 1'b1;
+            if (AUTO_FINISH)
+                $finish;
+            disable axi_test_sequence;
+        end
+        $fdisplay(edge_log_fd,
+            "DMA/IOMMU/AXI EDGE, ERROR-INJECTION, AND ROBUSTNESS REPORT");
+        $fdisplay(edge_log_fd,
+            "Every PASS is generated from observed RTL state, AXI handshakes, status, or memory data.");
+        $fdisplay(edge_log_fd,
+            "Clock=%.3f MHz, DATA_WIDTH=%0d bits, PAGE_SIZE=4096 bytes",
+            SIM_CLOCK_MHZ, AXI_DATA_WIDTH);
         $fdisplay(perf_log_fd, "DMA STANDALONE VS DMA+IOMMU+AXI THROUGHPUT REPORT");
         $fdisplay(perf_log_fd,
             "Clock used by this behavioral benchmark: %.3f MHz",
@@ -737,6 +1089,16 @@ module tb_dma_mmu_axi_top #(
         cpu_bus_idle = 1;
         transparent_pattern_enable = 0;
         perf_window = 1'b0;
+        for (int n = 1; n <= 9; n++) begin
+            matrix_command_cycles[n] = 0;
+            matrix_command_mbps[n] = 0.0;
+            matrix_ar_transactions[n] = 0;
+            matrix_aw_transactions[n] = 0;
+            matrix_max_arlen[n] = 0;
+            matrix_max_awlen[n] = 0;
+            matrix_gap_cycles[n] = 0;
+            matrix_transparent_wait_cycles[n] = 0;
+        end
 
         repeat (8) @(posedge clk);
         rst_n = 1;
@@ -756,13 +1118,13 @@ module tb_dma_mmu_axi_top #(
         end
 
         // -------------------------------------------------------------
-        log_message("TEST 1: memory -> memory, BURST mode");
+        log_message("D01: memory -> memory, BURST mode");
         aw_before = aw_count;
         ar_before = ar_count;
         perf_begin();
         run_dma(16'h1000, 16'h2000, WORDS*4, 2'd0, 2'd0, 8'd8,
                 status);
-        perf_end_and_log("M2M / BURST", 2'd0, WORDS*4);
+        perf_end_and_log("D01 M2M / BURST", 2'd0, WORDS*4, 1);
         if (status[2])
             fail($sformatf("M2M fault code=%02x", status[15:8]));
         for (int n = 0; n < WORDS; n++)
@@ -786,9 +1148,14 @@ module tb_dma_mmu_axi_top #(
         log_message($sformatf("PASS M2M: AR transactions=%0d AW transactions=%0d max ARLEN=%0d max AWLEN=%0d",
                     ar_count-ar_before, aw_count-aw_before,
                     max_arlen, max_awlen));
+        edge_result(matrix_ar_transactions[1] == 1
+                    && matrix_aw_transactions[1] == 1
+                    && matrix_max_arlen[1] == WORDS-1
+                    && matrix_max_awlen[1] == WORDS-1,
+                    "D01", "Burst is continuous: one AR/AW burst, LEN=7");
 
         // -------------------------------------------------------------
-        log_message("TEST 2: peripheral -> memory, CYCLE-STEALING mode");
+        log_message("D05: peripheral -> memory, CYCLE-STEALING mode");
         aw_before = aw_count;
         perf_begin();
         fork
@@ -800,7 +1167,8 @@ module tb_dma_mmu_axi_top #(
                 send_peripheral_frame(WORDS);
             end
         join
-        perf_end_and_log("S2M / CYCLE-STEALING", 2'd1, WORDS*4);
+        perf_end_and_log("D05 S2M / CYCLE-STEALING", 2'd1,
+                         WORDS*4, 5);
         if (status[2])
             fail($sformatf("S2M fault code=%02x", status[15:8]));
         for (int n = 0; n < WORDS; n++)
@@ -826,9 +1194,13 @@ module tb_dma_mmu_axi_top #(
         end
         log_message($sformatf("PASS S2M: %0d independent one-beat writes with release gaps",
                               aw_count-aw_before));
+        edge_result(matrix_aw_transactions[5] == WORDS
+                    && matrix_max_awlen[5] == 0
+                    && matrix_gap_cycles[5] >= WORDS-1,
+                    "D05", "Cycle-Stealing issued one-beat writes and released the bus");
 
         // -------------------------------------------------------------
-        log_message("TEST 3: memory -> peripheral, TRANSPARENT mode");
+        log_message("D09: memory -> peripheral, TRANSPARENT mode");
         stream_out_count = 0;
         stream_out_last_count = 0;
         transparent_blocked_cycles = 0;
@@ -839,7 +1211,8 @@ module tb_dma_mmu_axi_top #(
                 2'd2, 2'd2, 8'd1, status);
         transparent_pattern_enable = 0;
         repeat (5) @(posedge clk);
-        perf_end_and_log("M2S / TRANSPARENT", 2'd2, WORDS*4);
+        perf_end_and_log("D09 M2S / TRANSPARENT", 2'd2,
+                         WORDS*4, 9);
         if (status[2])
             fail($sformatf("M2S fault code=%02x", status[15:8]));
         if (stream_out_count != WORDS)
@@ -871,9 +1244,163 @@ module tb_dma_mmu_axi_top #(
                               stream_out_count, stream_out_last_count,
                               transparent_blocked_cycles,
                               ar_count-ar_before));
+        edge_result(matrix_ar_transactions[9] == WORDS
+                    && matrix_max_arlen[9] == 0
+                    && matrix_transparent_wait_cycles[9] > 0,
+                    "D09", "Transparent transfer waited for CPU idle and used one-beat reads");
 
         // -------------------------------------------------------------
-        log_message("TEST 4: IOMMU denies write to read-only page");
+        log_message("D02: memory -> memory, CYCLE-STEALING mode");
+        for (int n = 0; n < WORDS; n++) begin
+            mem_inst.mem[n] = 32'ha200_0000+n;
+            mem_inst.mem['h400+n] = 0;
+        end
+        perf_begin();
+        run_dma(16'h1000, 16'h2000, WORDS*4, 2'd0, 2'd1, 8'd1,
+                status);
+        perf_end_and_log("D02 M2M / CYCLE-STEALING", 2'd0,
+                         WORDS*4, 2);
+        if (status[2])
+            fail($sformatf("D02 fault code=%02x", status[15:8]));
+        for (int n = 0; n < WORDS; n++)
+            if (mem_inst.mem['h400+n] !== 32'ha200_0000+n)
+                fail($sformatf("D02 word %0d mismatch", n));
+        edge_result(matrix_ar_transactions[2] == WORDS
+                    && matrix_aw_transactions[2] == WORDS
+                    && matrix_max_arlen[2] == 0
+                    && matrix_max_awlen[2] == 0
+                    && matrix_gap_cycles[2] >= WORDS-1,
+                    "D02", "M2M Cycle-Stealing used 8 one-beat read/write transactions plus gaps");
+
+        // -------------------------------------------------------------
+        log_message("D03: memory -> memory, TRANSPARENT mode");
+        for (int n = 0; n < WORDS; n++) begin
+            mem_inst.mem[n] = 32'ha300_0000+n;
+            mem_inst.mem['h400+n] = 0;
+        end
+        transparent_pattern_enable = 1;
+        perf_begin();
+        run_dma(16'h1000, 16'h2000, WORDS*4, 2'd0, 2'd2, 8'd1,
+                status);
+        transparent_pattern_enable = 0;
+        repeat (3) @(posedge clk);
+        perf_end_and_log("D03 M2M / TRANSPARENT", 2'd0,
+                         WORDS*4, 3);
+        if (status[2])
+            fail($sformatf("D03 fault code=%02x", status[15:8]));
+        for (int n = 0; n < WORDS; n++)
+            if (mem_inst.mem['h400+n] !== 32'ha300_0000+n)
+                fail($sformatf("D03 word %0d mismatch", n));
+        edge_result(matrix_ar_transactions[3] == WORDS
+                    && matrix_aw_transactions[3] == WORDS
+                    && matrix_max_arlen[3] == 0
+                    && matrix_max_awlen[3] == 0
+                    && matrix_transparent_wait_cycles[3] > 0,
+                    "D03", "M2M Transparent progressed only during CPU-idle opportunities");
+
+        // -------------------------------------------------------------
+        log_message("D04: peripheral -> memory, BURST mode");
+        for (int n = 0; n < WORDS; n++)
+            mem_inst.mem['h800+n] = 0;
+        perf_begin();
+        fork
+            begin
+                run_dma(16'h0000, 16'h3000, WORDS*4,
+                        2'd1, 2'd0, 8'd8, status);
+            end
+            begin
+                send_peripheral_frame_pattern(WORDS, 32'hd400_0000);
+            end
+        join
+        perf_end_and_log("D04 S2M / BURST", 2'd1, WORDS*4, 4);
+        if (status[2])
+            fail($sformatf("D04 fault code=%02x", status[15:8]));
+        for (int n = 0; n < WORDS; n++)
+            if (mem_inst.mem['h800+n] !== 32'hd400_0000+n)
+                fail($sformatf("D04 word %0d mismatch", n));
+        edge_result(matrix_aw_transactions[4] == 1
+                    && matrix_max_awlen[4] == WORDS-1,
+                    "D04", "S2M Burst accepted the stream and issued one 8-beat AXI write");
+
+        // -------------------------------------------------------------
+        log_message("D06: peripheral -> memory, TRANSPARENT mode");
+        for (int n = 0; n < WORDS; n++)
+            mem_inst.mem['h800+n] = 0;
+        transparent_pattern_enable = 1;
+        perf_begin();
+        fork
+            begin
+                run_dma(16'h0000, 16'h3000, WORDS*4,
+                        2'd1, 2'd2, 8'd1, status);
+            end
+            begin
+                send_peripheral_frame_pattern(WORDS, 32'hd600_0000);
+            end
+        join
+        transparent_pattern_enable = 0;
+        repeat (3) @(posedge clk);
+        perf_end_and_log("D06 S2M / TRANSPARENT", 2'd1,
+                         WORDS*4, 6);
+        if (status[2])
+            fail($sformatf("D06 fault code=%02x", status[15:8]));
+        for (int n = 0; n < WORDS; n++)
+            if (mem_inst.mem['h800+n] !== 32'hd600_0000+n)
+                fail($sformatf("D06 word %0d mismatch", n));
+        edge_result(matrix_aw_transactions[6] == WORDS
+                    && matrix_max_awlen[6] == 0
+                    && matrix_transparent_wait_cycles[6] > 0,
+                    "D06", "S2M Transparent waited for CPU idle and issued one-beat writes");
+
+        // -------------------------------------------------------------
+        log_message("D07: memory -> peripheral, BURST mode");
+        for (int n = 0; n < WORDS; n++)
+            mem_inst.mem[n] = 32'he700_0000+n;
+        stream_out_count = 0;
+        stream_out_last_count = 0;
+        perf_begin();
+        run_dma(16'h1000, 16'h0000, WORDS*4,
+                2'd2, 2'd0, 8'd8, status);
+        repeat (3) @(posedge clk);
+        perf_end_and_log("D07 M2S / BURST", 2'd2, WORDS*4, 7);
+        if (status[2])
+            fail($sformatf("D07 fault code=%02x", status[15:8]));
+        for (int n = 0; n < WORDS; n++)
+            if (stream_out[n] !== 32'he700_0000+n)
+                fail($sformatf("D07 stream beat %0d mismatch", n));
+        edge_result(stream_out_count == WORDS
+                    && stream_out_last_count == 1
+                    && matrix_ar_transactions[7] == 1
+                    && matrix_max_arlen[7] == WORDS-1,
+                    "D07", "M2S Burst produced 8 stream beats/TLAST from one AXI read burst");
+
+        // -------------------------------------------------------------
+        log_message("D08: memory -> peripheral, CYCLE-STEALING mode");
+        for (int n = 0; n < WORDS; n++)
+            mem_inst.mem[n] = 32'he800_0000+n;
+        stream_out_count = 0;
+        stream_out_last_count = 0;
+        perf_begin();
+        run_dma(16'h1000, 16'h0000, WORDS*4,
+                2'd2, 2'd1, 8'd1, status);
+        repeat (3) @(posedge clk);
+        perf_end_and_log("D08 M2S / CYCLE-STEALING", 2'd2,
+                         WORDS*4, 8);
+        if (status[2])
+            fail($sformatf("D08 fault code=%02x", status[15:8]));
+        for (int n = 0; n < WORDS; n++)
+            if (stream_out[n] !== 32'he800_0000+n)
+                fail($sformatf("D08 stream beat %0d mismatch", n));
+        edge_result(stream_out_count == WORDS
+                    && stream_out_last_count == 1
+                    && matrix_ar_transactions[8] == WORDS
+                    && matrix_max_arlen[8] == 0
+                    && matrix_gap_cycles[8] >= WORDS-1,
+                    "D08", "M2S Cycle-Stealing used one-beat reads and released the bus");
+
+        log_matrix_summary();
+
+        // -------------------------------------------------------------
+        log_message("E01: IOMMU denies write to read-only page");
         run_dma(16'h0000, 16'h4000, 4,
                 2'd1, 2'd0, 8'd1, status);
         if (!status[2])
@@ -887,13 +1414,404 @@ module tb_dma_mmu_axi_top #(
                 status[15:8]));
             log_message("PASS IOMMU: write permission fault code 0x32");
         end
+        edge_result(status[2] && status[15:8] == 8'h32,
+                    "E01", "write to read-only page rejected with destination permission fault 0x32");
+
+        // -------------------------------------------------------------
+        log_message("E02-E05: unmapped, read permission, and 4 KiB boundary checks");
+        run_dma(16'hf000, 16'h0000, 4,
+                2'd2, 2'd0, 8'd1, status);
+        edge_result(status[2] && status[15:8] == 8'h21,
+                    "E02", "unmapped source page rejected with source page fault 0x21");
+
+        run_dma(16'h0000, 16'hf000, 4,
+                2'd1, 2'd0, 8'd1, status);
+        edge_result(status[2] && status[15:8] == 8'h31,
+                    "E03", "unmapped destination page rejected with destination page fault 0x31");
+
+        program_page(10, 4'hb, 4'ha, 0, 1); // write-only page
+        run_dma(16'hb000, 16'h0000, 4,
+                2'd2, 2'd0, 8'd1, status);
+        edge_result(status[2] && status[15:8] == 8'h22,
+                    "E04", "read from write-only page rejected with source permission fault 0x22");
+
+        direct_iommu_lookup(16'h1ffc, 20'd8, 1'b0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        edge_result(!iommu_allow && iommu_fault == 3'd3,
+                    "E05", "single IOMMU request crossing a 4 KiB page returned RANGE fault 3");
+
+        // The scheduler must split a legal command at both page boundaries.
+        mem_inst.mem['h3fe] = 32'hc500_0000;
+        mem_inst.mem['h3ff] = 32'hc500_0001;
+        mem_inst.mem['h400] = 32'hc500_0002;
+        mem_inst.mem['h401] = 32'hc500_0003;
+        mem_inst.mem['h7fe] = 0;
+        mem_inst.mem['h7ff] = 0;
+        mem_inst.mem['h800] = 0;
+        mem_inst.mem['h801] = 0;
+        ar_before = ar_count;
+        aw_before = aw_count;
+        run_dma(16'h1ff8, 16'h2ff8, 16,
+                2'd0, 2'd0, 8'd8, status);
+        edge_result(!status[2]
+                    && mem_inst.mem['h7fe] == 32'hc500_0000
+                    && mem_inst.mem['h7ff] == 32'hc500_0001
+                    && mem_inst.mem['h800] == 32'hc500_0002
+                    && mem_inst.mem['h801] == 32'hc500_0003
+                    && ar_count-ar_before == 2
+                    && aw_count-aw_before == 2,
+                    "E06", "cross-page command was split into two authorized AXI chunks and data matched");
+
+        // -------------------------------------------------------------
+        log_message("E07: TLB miss/hit/invalidate/pseudo-LRU replacement");
+        program_page(4, 4'h5, 4'h4, 1, 1);
+        program_page(5, 4'h6, 4'h5, 1, 1);
+        program_page(6, 4'h7, 4'h6, 1, 1);
+        program_page(7, 4'h8, 4'h7, 1, 1);
+        program_page(8, 4'h9, 4'h8, 1, 1);
+        axil_read(8'h34, hit_before);
+        axil_read(8'h38, miss_before);
+        direct_iommu_lookup(16'h1000, 4, 0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        direct_iommu_lookup(16'h2000, 4, 0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        direct_iommu_lookup(16'h3000, 4, 0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        direct_iommu_lookup(16'h4000, 4, 0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        direct_iommu_lookup(16'h1004, 4, 0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        direct_iommu_lookup(16'h5000, 4, 0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        direct_iommu_lookup(16'h5004, 4, 0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        axil_write(8'h30, 32'h1);
+        direct_iommu_lookup(16'h5008, 4, 0,
+                            iommu_allow, iommu_paddr, iommu_fault);
+        axil_read(8'h34, hit_count);
+        axil_read(8'h38, miss_count);
+        edge_result(hit_count-hit_before == 2
+                    && miss_count-miss_before == 6
+                    && iommu_allow && iommu_paddr == 16'h4008,
+                    "E07", $sformatf("TLB observed hits=%0d misses=%0d; fifth page replaced one of four entries; invalidate forced a new miss",
+                    hit_count-hit_before, miss_count-miss_before));
+
+        // -------------------------------------------------------------
+        log_message("E08-E10: AXI READY delay and stream backpressure");
+        mem_inst.mem[0] = 32'he810_0001;
+        stream_out_count = 0;
+        perf_begin();
+        force m_axi_arready = 1'b0;
+        fork
+            begin
+                run_dma(16'h1000, 16'h0000, 4,
+                        2'd2, 2'd0, 8'd1, status);
+            end
+            begin
+                wait (m_axi_arvalid);
+                repeat (9) @(posedge clk);
+                release m_axi_arready;
+            end
+        join
+        @(negedge clk);
+        perf_window = 1'b0;
+        edge_result(!status[2] && perf_axi_ar_stall_cycles >= 8
+                    && stream_out[0] == 32'he810_0001,
+                    "E08", $sformatf("ARREADY delayed; request held for %0d cycles and data remained correct",
+                    perf_axi_ar_stall_cycles));
+
+        mem_inst.mem['h400] = 0;
+        perf_begin();
+        force m_axi_awready = 1'b0;
+        force m_axi_wready = 1'b0;
+        fork
+            begin
+                run_dma(16'h0000, 16'h2000, 4,
+                        2'd1, 2'd0, 8'd1, status);
+            end
+            begin
+                send_peripheral_frame_pattern(1, 32'he820_0001);
+            end
+            begin
+                wait (m_axi_awvalid || m_axi_wvalid);
+                repeat (8) @(posedge clk);
+                release m_axi_awready;
+                release m_axi_wready;
+            end
+        join
+        @(negedge clk);
+        perf_window = 1'b0;
+        edge_result(!status[2]
+                    && (perf_axi_aw_stall_cycles >= 8
+                        || perf_axi_w_stall_cycles >= 8)
+                    && mem_inst.mem['h400] == 32'he820_0001,
+                    "E09", $sformatf("AW/W READY delayed; AW stalls=%0d W stalls=%0d and memory data matched",
+                    perf_axi_aw_stall_cycles, perf_axi_w_stall_cycles));
+
+        mem_inst.mem[0] = 32'he830_0001;
+        stream_out_count = 0;
+        backpressure_held_ok = 1'b1;
+        backpressure_data = 0;
+        m_axis_tready = 0;
+        fork
+            begin
+                run_dma(16'h1000, 16'h0000, 4,
+                        2'd2, 2'd0, 8'd1, status);
+            end
+            begin
+                wait (m_axis_tvalid);
+                backpressure_data = m_axis_tdata;
+                repeat (8) begin
+                    @(negedge clk);
+                    if (!m_axis_tvalid
+                        || m_axis_tdata !== backpressure_data)
+                        backpressure_held_ok = 1'b0;
+                end
+                m_axis_tready = 1;
+            end
+        join
+        repeat (2) @(posedge clk);
+        edge_result(!status[2] && backpressure_held_ok
+                    && backpressure_data == 32'he830_0001
+                    && stream_out_count == 1
+                    && stream_out[0] == 32'he830_0001,
+                    "E10", $sformatf("AXI-Stream backpressure held VALID/data for 8 cycles; count=%0d data=%08x",
+                    stream_out_count, stream_out[0]));
+
+        // -------------------------------------------------------------
+        log_message("E11-E12: injected AXI SLVERR/DECERR propagation");
+        force m_axi_rresp = 2'b10;
+        run_dma(16'h1000, 16'h0000, 4,
+                2'd2, 2'd0, 8'd1, status);
+        release m_axi_rresp;
+        edge_result(status[2] && status[15:8] == 8'h54,
+                    "E11", "AXI read SLVERR propagated as DMA source fault 0x54");
+
+        force m_axi_bresp = 2'b11;
+        fork
+            begin
+                run_dma(16'h0000, 16'h2000, 4,
+                        2'd1, 2'd0, 8'd1, status);
+            end
+            begin
+                send_peripheral_frame_pattern(1, 32'he120_0001);
+            end
+        join
+        release m_axi_bresp;
+        edge_result(status[2] && status[15:8] == 8'h67,
+                    "E12", "AXI write DECERR propagated as DMA destination fault 0x67");
+
+        // -------------------------------------------------------------
+        log_message("E13-E18: special lengths, alignment, and multiple bursts");
+        run_dma(16'h1000, 16'h2000, 0,
+                2'd0, 2'd0, 8'd8, status);
+        edge_result(status[2] && status[15:8] == 8'h01,
+                    "E13", "zero-byte command rejected as bad command");
+
+        mem_inst.mem[0] = 32'he140_0001;
+        mem_inst.mem['h400] = 0;
+        run_dma(16'h1000, 16'h2000, 4,
+                2'd0, 2'd0, 8'd1, status);
+        edge_result(!status[2] && mem_inst.mem['h400] == 32'he140_0001,
+                    "E14", "one-word command completed and copied exact data");
+
+        run_dma(16'h1000, 16'h2000, 6,
+                2'd0, 2'd0, 8'd8, status);
+        edge_result(status[2] && status[15:8] == 8'h01,
+                    "E15", "non-word-multiple length rejected as bad command");
+
+        run_dma(16'h1002, 16'h0000, 4,
+                2'd2, 2'd0, 8'd1, status);
+        edge_result(status[2] && status[15:8] == 8'h01,
+                    "E16", "unaligned memory source rejected as bad command");
+
+        run_dma(16'h0000, 16'h2002, 4,
+                2'd1, 2'd0, 8'd1, status);
+        edge_result(status[2] && status[15:8] == 8'h01,
+                    "E17", "unaligned memory destination rejected as bad command");
+
+        for (int n = 0; n < 20; n++) begin
+            mem_inst.mem[n] = 32'he180_0000+n;
+            mem_inst.mem['h400+n] = 0;
+        end
+        ar_before = ar_count;
+        aw_before = aw_count;
+        run_dma(16'h1000, 16'h2000, 80,
+                2'd0, 2'd0, 8'd8, status);
+        for (int n = 0; n < 20; n++)
+            if (mem_inst.mem['h400+n] !== 32'he180_0000+n)
+                fail($sformatf("E18 multi-burst word %0d mismatch", n));
+        edge_result(!status[2] && ar_count-ar_before == 3
+                    && aw_count-aw_before == 3,
+                    "E18", "80-byte transfer split into 8+8+4 beat bursts and all 20 words matched");
+
+        // -------------------------------------------------------------
+        log_message("E19: a new start command is ignored while DMA is busy");
+        mem_inst.mem['h400] = 0;
+        configure_dma(16'h0000, 16'h2000, 4,
+                      2'd1, 2'd0, 8'd1);
+        start_dma();
+        wait (dut.dma_busy);
+        @(negedge clk);
+        start_before = cfg_start_pulse_count;
+        axil_write(8'h00, 32'h0000_0001);
+        repeat (3) @(posedge clk);
+        edge_result(cfg_start_pulse_count == start_before,
+                    "E19", "register block suppressed cfg_start while dma_busy=1");
+        send_peripheral_frame_pattern(1, 32'he190_0001);
+        wait_dma(status);
+        edge_result(!status[2] && mem_inst.mem['h400] == 32'he190_0001,
+                    "E19-DATA", "original in-flight command completed without corruption");
+
+        // -------------------------------------------------------------
+        log_message("Q01: eight-entry descriptor FIFO and queued scatter-gather");
+        // Clear old sticky state, enable global IRQ, and pause dispatch so
+        // software can fill all eight physical FIFO entries before execution.
+        axil_write(8'h00, 32'h0000_0006);
+        axil_write(8'h58, 32'h0000_0008);
+        queue_irq_before = queue_irq_rise_count;
+
+        for (int q = 0; q < 8; q++) begin
+            // VA page 1 maps to physical page 0; VA page 2 maps to physical
+            // page 1.  Spacing each word by 0x20 makes the buffers genuinely
+            // non-contiguous and therefore exercises queued scatter-gather.
+            mem_inst.mem['h040 + q*8] = 32'hd500_0000 + q;
+            mem_inst.mem['h480 + q*8] = 32'd0;
+            enqueue_descriptor(16'h1100 + q*16'h0020,
+                               16'h2200 + q*16'h0020,
+                               16'd4, 2'd0, q % 3, 8'd4,
+                               (q == 7), 8'h10 + q,
+                               (q == 7) ? 16'd0
+                                        : 16'h8000 + (q+1)*16'h0020);
+        end
+
+        axil_read(8'h5c, queue_status);
+        edge_result(queue_status[3:0] == 8 && queue_status[9]
+                    && queue_status[14],
+                    "Q01-FULL", "all eight descriptor slots were occupied while dispatch was paused");
+
+        // A ninth descriptor must not overwrite any of the eight queued
+        // commands.  Rejection is reported by the sticky overflow flag.
+        enqueue_descriptor(16'h1100, 16'h2200, 16'd4,
+                           2'd0, 2'd0, 8'd1, 1'b0, 8'h7f, 16'd0);
+        axil_read(8'h5c, queue_status);
+        edge_result(queue_status[3:0] == 8 && queue_status[12],
+                    "Q01-OVF", "ninth push was rejected without corrupting FIFO contents");
+
+        axil_write(8'h58, 32'h0000_0004); // RESUME
+        queue_status = 0;
+        queue_timeout = 0;
+        while (queue_status[19:16] != 8 && queue_timeout < 10000) begin
+            axil_read(8'h5c, queue_status);
+            queue_timeout = queue_timeout + 1;
+        end
+        if (queue_timeout >= 10000)
+            fail("Q01 descriptor queue timeout");
+        edge_result(queue_status[3:0] == 0 && !queue_status[10]
+                    && queue_status[19:16] == 8,
+                    "Q01-RUN", "eight queued descriptors executed in sequence and generated eight completions");
+
+        for (int q = 0; q < 8; q++) begin
+            edge_result(mem_inst.mem['h480 + q*8]
+                        == 32'hd500_0000 + q,
+                        $sformatf("Q01-DATA%0d", q),
+                        $sformatf("non-contiguous word copied to destination: %08x",
+                                  mem_inst.mem['h480 + q*8]));
+            pop_completion(completion_status,
+                           completion_transferred_bytes);
+            edge_result(completion_status[31:24] == 8'h10 + q
+                        && completion_status[2:0] == 3'b011
+                        && completion_transferred_bytes == 4,
+                        $sformatf("Q01-COMP%0d", q),
+                        $sformatf("completion ID=0x%02x DONE=1 bytes=%0d",
+                                  completion_status[31:24],
+                                  completion_transferred_bytes));
+        end
+        axil_read(8'h5c, queue_status);
+        edge_result(!queue_status[13] && queue_status[19:16] == 0,
+                    "Q01-POP", "CPU consumed all completion records");
+        edge_result(irq && queue_irq_rise_count == queue_irq_before + 1
+                    && queue_irq_active_id == 8'h17,
+                    "Q01-IRQ", "only the final descriptor's IRQ flag raised the interrupt");
+        axil_read(8'h6c, status);
+        edge_result(status == 8,
+                    "Q01-TOTAL", "hardware completion counter recorded eight queued commands");
+
+        // -------------------------------------------------------------
+        log_message("Q02: stop-on-error preserves descriptors after a fault");
+        axil_write(8'h00, 32'h0000_0006);
+        axil_write(8'h58, 32'h0000_0008); // PAUSE
+        mem_inst.mem['h040] = 32'hd520_0000;
+        mem_inst.mem['h041] = 32'hd520_0001;
+        mem_inst.mem['h042] = 32'hd520_0002;
+        mem_inst.mem['h4c0] = 32'd0;
+        mem_inst.mem['h4c2] = 32'd0;
+        enqueue_descriptor(16'h1100, 16'h2300, 16'd4,
+                           2'd0, 2'd0, 8'd1, 1'b0, 8'h20, 16'd0);
+        enqueue_descriptor(16'h1104, 16'h4000, 16'd4,
+                           2'd0, 2'd0, 8'd1, 1'b1, 8'h21, 16'd0);
+        enqueue_descriptor(16'h1108, 16'h2308, 16'd4,
+                           2'd0, 2'd0, 8'd1, 1'b0, 8'h22, 16'd0);
+        axil_write(8'h58, 32'h0000_0004); // RESUME
+
+        queue_status = 0;
+        queue_timeout = 0;
+        while (!queue_status[11] && queue_timeout < 5000) begin
+            axil_read(8'h5c, queue_status);
+            queue_timeout = queue_timeout + 1;
+        end
+        if (queue_timeout >= 5000)
+            fail("Q02 queue did not halt after IOMMU fault");
+        edge_result(queue_status[11] && queue_status[3:0] == 1
+                    && queue_status[19:16] == 2,
+                    "Q02-HALT", "permission fault halted the queue and retained the following descriptor");
+        edge_result(mem_inst.mem['h4c0] == 32'hd520_0000
+                    && mem_inst.mem['h4c2] == 32'd0,
+                    "Q02-DATA", "descriptor before fault completed; descriptor after fault did not execute");
+
+        pop_completion(completion_status, completion_transferred_bytes);
+        edge_result(completion_status[31:24] == 8'h20
+                    && completion_status[2:0] == 3'b011
+                    && completion_transferred_bytes == 4,
+                    "Q02-COMP0", "first descriptor reported successful completion");
+        pop_completion(completion_status, completion_transferred_bytes);
+        edge_result(completion_status[31:24] == 8'h21
+                    && completion_status[2:0] == 3'b101
+                    && completion_status[15:8] == 8'h32
+                    && completion_transferred_bytes == 0,
+                    "Q02-COMP1", "faulting descriptor reported IOMMU write-permission fault 0x32");
+
+        axil_write(8'h58, 32'h0000_0002); // FLUSH pending descriptors
+        repeat (3) @(posedge clk);
+        axil_read(8'h5c, queue_status);
+        edge_result(queue_status[8] && !queue_status[11]
+                    && queue_status[3:0] == 0,
+                    "Q02-FLUSH", "software flushed the retained descriptor and cleared halt state");
+        axil_read(8'h6c, status);
+        edge_result(status == 10,
+                    "Q02-TOTAL", "completion counter includes eight successes, one later success, and one fault");
+
+        // -------------------------------------------------------------
+        log_message("E20: reset while DMA is actively waiting for peripheral data");
+        configure_dma(16'h0000, 16'h2000, 4,
+                      2'd1, 2'd0, 8'd1);
+        start_dma();
+        wait (dut.dma_busy);
+        repeat (2) @(posedge clk);
+        rst_n = 0;
+        repeat (4) @(posedge clk);
+        rst_n = 1;
+        repeat (5) @(posedge clk);
+        axil_read(8'h04, status);
+        edge_result(!dut.dma_busy && status[2:0] == 3'b000
+                    && !m_axi_arvalid && !m_axi_awvalid
+                    && !m_axi_wvalid,
+                    "E20", "mid-transfer reset returned scheduler/registers/AXI outputs to idle with no stale DONE/FAULT");
 
         axil_read(8'h34, hit_count);
         axil_read(8'h38, miss_count);
-        log_message($sformatf("TLB statistics: hits=%0d misses=%0d replacement=pseudo-LRU",
-                              hit_count, miss_count));
-        if (hit_count == 0 || miss_count == 0)
-            fail("TLB test expected both hits and misses");
+        edge_result(hit_count == 0 && miss_count == 0,
+                    "E20-TLB", "reset also cleared TLB hit/miss counters");
 
         if (errors == 0)
             log_message("ALL DMA/MMU AXI TESTS PASSED");
@@ -908,6 +1826,18 @@ module tb_dma_mmu_axi_top #(
             $fdisplay(perf_log_fd, "END OF THROUGHPUT REPORT");
             $fclose(perf_log_fd);
             perf_log_fd = 0;
+        end
+        if (edge_log_fd != 0) begin
+            $fdisplay(edge_log_fd,
+                "------------------------------------------------------------");
+            if (errors == 0)
+                $fdisplay(edge_log_fd,
+                    "ALL DMA/IOMMU/AXI EDGE AND ROBUSTNESS TESTS PASSED");
+            else
+                $fdisplay(edge_log_fd,
+                    "EDGE/ROBUSTNESS TESTS FAILED: %0d total errors", errors);
+            $fclose(edge_log_fd);
+            edge_log_fd = 0;
         end
         $fclose(log_fd);
         log_fd = 0;
@@ -930,6 +1860,11 @@ module tb_dma_mmu_axi_top #(
                 $fdisplay(perf_log_fd, "GLOBAL TIMEOUT");
                 $fclose(perf_log_fd);
                 perf_log_fd = 0;
+            end
+            if (edge_log_fd != 0) begin
+                $fdisplay(edge_log_fd, "GLOBAL TIMEOUT");
+                $fclose(edge_log_fd);
+                edge_log_fd = 0;
             end
             test_pass_o = 1'b0;
             test_done_o = 1'b1;

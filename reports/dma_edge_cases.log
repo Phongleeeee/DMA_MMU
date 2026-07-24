@@ -1,0 +1,34 @@
+DMA/IOMMU/AXI EDGE, ERROR-INJECTION, AND ROBUSTNESS REPORT
+Every PASS is generated from observed RTL state, AXI handshakes, status, or memory data.
+Clock=149.993 MHz, DATA_WIDTH=32 bits, PAGE_SIZE=4096 bytes
+[1134000] PASS      D01 Burst is continuous: one AR/AW burst, LEN=7
+[2247000] PASS      D05 Cycle-Stealing issued one-beat writes and released the bus
+[3287000] PASS      D09 Transparent transfer waited for CPU idle and used one-beat reads
+[4801000] PASS      D02 M2M Cycle-Stealing used 8 one-beat read/write transactions plus gaps
+[6281000] PASS      D03 M2M Transparent progressed only during CPU-idle opportunities
+[6728000] PASS      D04 S2M Burst accepted the stream and issued one 8-beat AXI write
+[7862000] PASS      D06 S2M Transparent waited for CPU idle and issued one-beat writes
+[8302000] PASS      D07 M2S Burst produced 8 stream beats/TLAST from one AXI read burst
+[9382000] PASS      D08 M2S Cycle-Stealing used one-beat reads and released the bus
+[9659000] PASS      E01 write to read-only page rejected with destination permission fault 0x32
+[9939000] PASS      E02 unmapped source page rejected with source page fault 0x21
+[10219000] PASS      E03 unmapped destination page rejected with destination page fault 0x31
+[10632000] PASS      E04 read from write-only page rejected with source permission fault 0x22
+[10655000] PASS      E05 single IOMMU request crossing a 4 KiB page returned RANGE fault 3
+[11306000] PASS      E06 cross-page command was split into two authorized AXI chunks and data matched
+[12312000] PASS      E07 TLB observed hits=2 misses=6; fifth page replaced one of four entries; invalidate forced a new miss
+[12729000] PASS      E08 ARREADY delayed; request held for 8 cycles and data remained correct
+[13149000] PASS      E09 AW/W READY delayed; AW stalls=7 W stalls=8 and memory data matched
+[13519000] PASS      E10 AXI-Stream backpressure held VALID/data for 8 cycles; count=1 data=e8300001
+[13879000] PASS      E11 AXI read SLVERR propagated as DMA source fault 0x54
+[14240000] PASS      E12 AXI write DECERR propagated as DMA destination fault 0x67
+[14466000] PASS      E13 zero-byte command rejected as bad command
+[14906000] PASS      E14 one-word command completed and copied exact data
+[15133000] PASS      E15 non-word-multiple length rejected as bad command
+[15360000] PASS      E16 unaligned memory source rejected as bad command
+[15586000] PASS      E17 unaligned memory destination rejected as bad command
+[16453000] PASS      E18 80-byte transfer split into 8+8+4 beat bursts and all 20 words matched
+[16707000] PASS      E19 register block suppressed cfg_start while dma_busy=1
+[16813000] PASS E19-DATA original in-flight command completed without corruption
+[18774000] PASS Q01-FULL all eight descriptor slots were occupied while dispatch was paused
+[19034000] PASS  Q01-OVF ninth push was rejected without corrupting FIFO contents

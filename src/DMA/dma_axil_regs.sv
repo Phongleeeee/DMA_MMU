@@ -43,7 +43,43 @@ module dma_axil_regs #(
     input  logic                         dma_done_i,
     input  logic                         dma_fault_i,
     input  logic [7:0]                   dma_fault_code_i,
+    input  logic                         dma_done_irq_i,
     output logic                         irq_o,
+
+    // Descriptor queue programming interface.  Software first writes the
+    // staging registers and then writes DESC_COMMAND.PUSH.
+    output logic                         desc_push_o,
+    output logic [DMA_ADDR_WIDTH-1:0]    desc_src_addr_o,
+    output logic [DMA_ADDR_WIDTH-1:0]    desc_dst_addr_o,
+    output logic [LEN_WIDTH-1:0]         desc_length_o,
+    output logic [1:0]                   desc_transfer_type_o,
+    output logic [1:0]                   desc_dma_mode_o,
+    output logic [7:0]                   desc_burst_words_o,
+    output logic                         desc_irq_o,
+    output logic [7:0]                   desc_id_o,
+    output logic [DMA_ADDR_WIDTH-1:0]    desc_next_addr_o,
+    output logic                         desc_flush_o,
+    output logic                         desc_resume_o,
+    output logic                         desc_pause_o,
+    input  logic                         desc_push_rejected_i,
+    input  logic [3:0]                   desc_queue_count_i,
+    input  logic                         desc_queue_empty_i,
+    input  logic                         desc_queue_full_i,
+    input  logic                         desc_queue_active_i,
+    input  logic                         desc_queue_halted_i,
+    input  logic                         desc_queue_paused_i,
+
+    // Completion queue head.  Reading does not remove a record; software
+    // explicitly writes COMP_POP after it has consumed the result.
+    output logic                         completion_pop_o,
+    input  logic                         completion_valid_i,
+    input  logic [3:0]                   completion_count_i,
+    input  logic [7:0]                   completion_id_i,
+    input  logic                         completion_done_i,
+    input  logic                         completion_fault_i,
+    input  logic [7:0]                   completion_fault_code_i,
+    input  logic [LEN_WIDTH-1:0]         completion_bytes_i,
+    input  logic [31:0]                  completion_total_i,
 
     output logic                         pt_write_o,
     output logic [$clog2(PT_ENTRIES)-1:0] pt_index_o,
@@ -73,6 +109,18 @@ module dma_axil_regs #(
     localparam logic [7:0] REG_TLB_CTRL  = 8'h30;
     localparam logic [7:0] REG_TLB_HITS  = 8'h34;
     localparam logic [7:0] REG_TLB_MISS  = 8'h38;
+    localparam logic [7:0] REG_DESC_SRC  = 8'h40;
+    localparam logic [7:0] REG_DESC_DST  = 8'h44;
+    localparam logic [7:0] REG_DESC_LEN  = 8'h48;
+    localparam logic [7:0] REG_DESC_CFG  = 8'h4c;
+    localparam logic [7:0] REG_DESC_FLAGS = 8'h50;
+    localparam logic [7:0] REG_DESC_NEXT = 8'h54;
+    localparam logic [7:0] REG_DESC_CMD  = 8'h58;
+    localparam logic [7:0] REG_QUEUE_STATUS = 8'h5c;
+    localparam logic [7:0] REG_COMP_STATUS = 8'h60;
+    localparam logic [7:0] REG_COMP_BYTES = 8'h64;
+    localparam logic [7:0] REG_COMP_POP = 8'h68;
+    localparam logic [7:0] REG_COMP_TOTAL = 8'h6c;
 
     logic [AXIL_ADDR_WIDTH-1:0] awaddr_q;
     logic [31:0] wdata_q;
@@ -81,9 +129,11 @@ module dma_axil_regs #(
     logic w_pending_q;
 
     logic irq_enable_q;
+    logic irq_pending_q;
     logic done_sticky_q;
     logic fault_sticky_q;
     logic [7:0] fault_code_sticky_q;
+    logic queue_overflow_sticky_q;
 
     logic [31:0] src_reg_q;
     logic [31:0] dst_reg_q;
@@ -93,6 +143,12 @@ module dma_axil_regs #(
     logic [31:0] pt_vpn_reg_q;
     logic [31:0] pt_ppn_reg_q;
     logic [31:0] pt_flags_reg_q;
+    logic [31:0] desc_src_reg_q;
+    logic [31:0] desc_dst_reg_q;
+    logic [31:0] desc_len_reg_q;
+    logic [31:0] desc_cfg_reg_q;
+    logic [31:0] desc_flags_reg_q;
+    logic [31:0] desc_next_reg_q;
 
     function automatic [31:0] merge_wstrb(
         input [31:0] old_value,
@@ -123,6 +179,16 @@ module dma_axil_regs #(
         cfg_dma_mode_o = config_reg_q[3:2];
         cfg_burst_words_o = config_reg_q[15:8];
 
+        desc_src_addr_o = desc_src_reg_q[DMA_ADDR_WIDTH-1:0];
+        desc_dst_addr_o = desc_dst_reg_q[DMA_ADDR_WIDTH-1:0];
+        desc_length_o = desc_len_reg_q[LEN_WIDTH-1:0];
+        desc_transfer_type_o = desc_cfg_reg_q[1:0];
+        desc_dma_mode_o = desc_cfg_reg_q[3:2];
+        desc_burst_words_o = desc_cfg_reg_q[15:8];
+        desc_irq_o = desc_flags_reg_q[0];
+        desc_id_o = desc_flags_reg_q[15:8];
+        desc_next_addr_o = desc_next_reg_q[DMA_ADDR_WIDTH-1:0];
+
         pt_index_o = pt_index_reg_q[$clog2(PT_ENTRIES)-1:0];
         pt_vpn_o = pt_vpn_reg_q[VPN_WIDTH-1:0];
         pt_ppn_o = pt_ppn_reg_q[VPN_WIDTH-1:0];
@@ -130,7 +196,7 @@ module dma_axil_regs #(
         pt_read_o = pt_flags_reg_q[1];
         pt_write_perm_o = pt_flags_reg_q[2];
 
-        irq_o = irq_enable_q && (done_sticky_q || fault_sticky_q);
+        irq_o = irq_enable_q && irq_pending_q;
     end
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -146,10 +212,17 @@ module dma_axil_regs #(
             cfg_start_o <= 1'b0;
             tlb_invalidate_o <= 1'b0;
             pt_write_o <= 1'b0;
+            desc_push_o <= 1'b0;
+            desc_flush_o <= 1'b0;
+            desc_resume_o <= 1'b0;
+            desc_pause_o <= 1'b0;
+            completion_pop_o <= 1'b0;
             irq_enable_q <= 1'b0;
+            irq_pending_q <= 1'b0;
             done_sticky_q <= 1'b0;
             fault_sticky_q <= 1'b0;
             fault_code_sticky_q <= '0;
+            queue_overflow_sticky_q <= 1'b0;
             src_reg_q <= '0;
             dst_reg_q <= '0;
             length_reg_q <= '0;
@@ -158,17 +231,34 @@ module dma_axil_regs #(
             pt_vpn_reg_q <= '0;
             pt_ppn_reg_q <= '0;
             pt_flags_reg_q <= '0;
+            desc_src_reg_q <= '0;
+            desc_dst_reg_q <= '0;
+            desc_len_reg_q <= '0;
+            desc_cfg_reg_q <= 32'h0000_1000;
+            desc_flags_reg_q <= '0;
+            desc_next_reg_q <= '0;
         end else begin
             cfg_start_o <= 1'b0;
             tlb_invalidate_o <= 1'b0;
             pt_write_o <= 1'b0;
+            desc_push_o <= 1'b0;
+            desc_flush_o <= 1'b0;
+            desc_resume_o <= 1'b0;
+            desc_pause_o <= 1'b0;
+            completion_pop_o <= 1'b0;
 
-            if (dma_done_i)
+            if (dma_done_i) begin
                 done_sticky_q <= 1'b1;
+                if (dma_done_irq_i)
+                    irq_pending_q <= 1'b1;
+            end
             if (dma_fault_i) begin
                 fault_sticky_q <= 1'b1;
                 fault_code_sticky_q <= dma_fault_code_i;
+                irq_pending_q <= 1'b1;
             end
+            if (desc_push_rejected_i)
+                queue_overflow_sticky_q <= 1'b1;
 
             if (s_axil_awvalid && s_axil_awready) begin
                 awaddr_q <= s_axil_awaddr;
@@ -190,6 +280,8 @@ module dma_axil_regs #(
                                 done_sticky_q <= 1'b0;
                                 fault_sticky_q <= 1'b0;
                                 fault_code_sticky_q <= '0;
+                                irq_pending_q <= 1'b0;
+                                queue_overflow_sticky_q <= 1'b0;
                             end
                             irq_enable_q <= wdata_q[2];
                         end
@@ -223,6 +315,40 @@ module dma_axil_regs #(
                         if (wstrb_q[0] && wdata_q[0])
                             tlb_invalidate_o <= 1'b1;
                     end
+                    REG_DESC_SRC:
+                        desc_src_reg_q <= merge_wstrb(desc_src_reg_q,
+                                                      wdata_q, wstrb_q);
+                    REG_DESC_DST:
+                        desc_dst_reg_q <= merge_wstrb(desc_dst_reg_q,
+                                                      wdata_q, wstrb_q);
+                    REG_DESC_LEN:
+                        desc_len_reg_q <= merge_wstrb(desc_len_reg_q,
+                                                      wdata_q, wstrb_q);
+                    REG_DESC_CFG:
+                        desc_cfg_reg_q <= merge_wstrb(desc_cfg_reg_q,
+                                                      wdata_q, wstrb_q);
+                    REG_DESC_FLAGS:
+                        desc_flags_reg_q <= merge_wstrb(desc_flags_reg_q,
+                                                        wdata_q, wstrb_q);
+                    REG_DESC_NEXT:
+                        desc_next_reg_q <= merge_wstrb(desc_next_reg_q,
+                                                       wdata_q, wstrb_q);
+                    REG_DESC_CMD: begin
+                        if (wstrb_q[0]) begin
+                            if (wdata_q[0])
+                                desc_push_o <= 1'b1;
+                            if (wdata_q[1])
+                                desc_flush_o <= 1'b1;
+                            if (wdata_q[2])
+                                desc_resume_o <= 1'b1;
+                            if (wdata_q[3])
+                                desc_pause_o <= 1'b1;
+                        end
+                    end
+                    REG_COMP_POP: begin
+                        if (wstrb_q[0] && wdata_q[0])
+                            completion_pop_o <= 1'b1;
+                    end
                     default: begin end
                 endcase
                 aw_pending_q <= 1'b0;
@@ -252,6 +378,35 @@ module dma_axil_regs #(
                     REG_PT_FLAGS: s_axil_rdata <= pt_flags_reg_q;
                     REG_TLB_HITS: s_axil_rdata <= tlb_hit_count_i;
                     REG_TLB_MISS: s_axil_rdata <= tlb_miss_count_i;
+                    REG_DESC_SRC: s_axil_rdata <= desc_src_reg_q;
+                    REG_DESC_DST: s_axil_rdata <= desc_dst_reg_q;
+                    REG_DESC_LEN: s_axil_rdata <= desc_len_reg_q;
+                    REG_DESC_CFG: s_axil_rdata <= desc_cfg_reg_q;
+                    REG_DESC_FLAGS: s_axil_rdata <= desc_flags_reg_q;
+                    REG_DESC_NEXT: s_axil_rdata <= desc_next_reg_q;
+                    REG_DESC_CMD: s_axil_rdata <= 32'd0;
+                    REG_QUEUE_STATUS:
+                        s_axil_rdata <= {12'd0, completion_count_i,
+                                         1'b0,
+                                         desc_queue_paused_i,
+                                         completion_valid_i,
+                                         queue_overflow_sticky_q,
+                                         desc_queue_halted_i,
+                                         desc_queue_active_i,
+                                         desc_queue_full_i,
+                                         desc_queue_empty_i,
+                                         4'd0, desc_queue_count_i};
+                    REG_COMP_STATUS:
+                        s_axil_rdata <= {completion_id_i, 8'd0,
+                                         completion_fault_code_i, 5'd0,
+                                         completion_fault_i,
+                                         completion_done_i,
+                                         completion_valid_i};
+                    REG_COMP_BYTES:
+                        s_axil_rdata <= {{(32-LEN_WIDTH){1'b0}},
+                                         completion_bytes_i};
+                    REG_COMP_POP: s_axil_rdata <= 32'd0;
+                    REG_COMP_TOTAL: s_axil_rdata <= completion_total_i;
                     default: s_axil_rdata <= 32'd0;
                 endcase
                 s_axil_rvalid <= 1'b1;

@@ -40,6 +40,22 @@ Project_Vivado/
 
 Run `firmware/build_firmware.cmd`.  It uses the RISC-V compiler bundled with
 Vitis 2025.1 and only replaces the HEX image after every build step succeeds.
+The firmware programs the IOMMU page table and runs all nine combinations of
+the three directions (memory-to-memory, UART-to-memory, memory-to-UART) and the
+three modes (Burst, Cycle-Stealing, Transparent).  Every combination uses an
+independent address and data pattern.
+
+The firmware polls real DMA/IOMMU status and checks memory destinations.  The
+SoC testbench independently drives physical UART RX frames, observes physical
+UART TX bytes, compares RAM, and writes every input/output value to
+`reports/picorv32_soc_test.log`.  A final PASS is possible only after D01-D09
+have all matched.
+
+After D01-D09, the firmware also pauses and fills an eight-entry descriptor
+FIFO, then resumes it so the DMA copies eight non-contiguous memory regions
+without CPU polling between jobs.  Descriptor order, copied data, completion
+IDs, byte counts, full/overflow handling, per-descriptor IRQ, and stop-on-IOMMU
+fault are self-checked.  See `docs/DESCRIPTOR_QUEUE_SCATTER_GATHER.md`.
 
 ## Recreate the Vivado project
 
@@ -51,3 +67,17 @@ source C:/rtl/rtl/Project_Vivado/scripts/create_unified_project.tcl
 
 Use `scripts/run_unified_simulation.tcl` for verification and
 `scripts/run_unified_implementation.tcl` for post-route timing/utilization.
+
+## Verification coverage and result files
+
+The DMA/IOMMU component testbench executes all nine combinations of three
+directions and three transfer modes.  It checks transferred RAM/stream data,
+not pre-written PASS strings.  The same regression injects unmapped-page,
+permission, 4 KiB range, AXI READY/backpressure, AXI SLVERR/DECERR, invalid
+length/alignment, busy-command, and mid-transfer reset conditions.
+
+- `reports/dma_throughput.log`: cycles and measured MB/s for D01-D09.
+- `reports/dma_edge_cases.log`: self-checking results for D01-D09 and E01-E20.
+- `reports/dma_9case_fmax.log`: post-route system/DMA/IOMMU Fmax.
+- `docs/DESCRIPTOR_QUEUE_SCATTER_GATHER.md`: queue register map and operation.
+- `scripts/run_axi_edge_regression.tcl`: reproducible isolated XSim regression.

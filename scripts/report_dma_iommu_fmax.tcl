@@ -4,8 +4,13 @@
 
 set script_dir [file dirname [file normalize [info script]]]
 set root_dir   [file normalize [file join $script_dir ".."]]
-set xpr_file   [file join $root_dir "build/vivado/unified" \
-    "DMA_IOMMU_PicoRV32_Unified.xpr"]
+if {[info exists ::env(DMA_PROJECT_OUT_DIR)]
+        && $::env(DMA_PROJECT_OUT_DIR) ne ""} {
+    set project_dir [file normalize $::env(DMA_PROJECT_OUT_DIR)]
+} else {
+    set project_dir [file join $root_dir "build/vivado/unified"]
+}
+set xpr_file [file join $project_dir "DMA_IOMMU_PicoRV32_Unified.xpr"]
 set report_dir [file join $root_dir "reports"]
 file mkdir $report_dir
 
@@ -17,6 +22,9 @@ if {![file exists $xpr_file]} {
     catch {close_project}
     open_project $xpr_file
 }
+
+source [file join $script_dir "ensure_descriptor_queue_sources.tcl"]
+ensure_descriptor_queue_sources $root_dir
 
 set impl_status [get_property STATUS [get_runs impl_1]]
 set impl_refresh [get_property NEEDS_REFRESH [get_runs impl_1]]
@@ -141,6 +149,50 @@ puts $fd "------------------------------------------------------------"
 puts $fd "END OF SEPARATE FMAX REPORT"
 close $fd
 
+# Fmax belongs to the routed static netlist, not to a traffic pattern.  Emit a
+# D01-D09 mapping explicitly so the throughput matrix cannot be misread as
+# nine independently synthesized clocks.
+set setup_path [get_timing_paths -quiet -delay_type max -max_paths 1 -nworst 1]
+set system_slack_ns [get_property SLACK $setup_path]
+set system_fmax_mhz [expr {1000.0 / ($clock_period_ns - $system_slack_ns)}]
+set dma_path [get_timing_paths -quiet -from $dma_regs -to $dma_regs \
+    -delay_type max -max_paths 1 -nworst 1]
+set dma_slack_ns [get_property SLACK $dma_path]
+set dma_fmax_mhz [expr {1000.0 / ($clock_period_ns - $dma_slack_ns)}]
+set iommu_path [get_timing_paths -quiet -from $iommu_regs -to $iommu_regs \
+    -delay_type max -max_paths 1 -nworst 1]
+set iommu_slack_ns [get_property SLACK $iommu_path]
+set iommu_fmax_mhz [expr {1000.0 / ($clock_period_ns - $iommu_slack_ns)}]
+
+set matrix_fmax_path [file join $report_dir "dma_9case_fmax.log"]
+set matrix_fd [open $matrix_fmax_path w]
+puts $matrix_fd "D01-D09 POST-ROUTE FMAX MAPPING"
+puts $matrix_fd "Device: [get_property PART [current_project]]"
+puts $matrix_fd "Fmax is static for one implementation; traffic direction/mode changes latency and throughput, not the routed critical path."
+puts $matrix_fd [format "System Fmax=%.3f MHz | DMA-core Fmax=%.3f MHz | IOMMU-core Fmax=%.3f MHz" \
+    $system_fmax_mhz $dma_fmax_mhz $iommu_fmax_mhz]
+puts $matrix_fd "------------------------------------------------------------"
+puts $matrix_fd "ID  Direction  Mode            System MHz  DMA MHz  IOMMU MHz"
+foreach row {
+    {D01 M2M BURST}
+    {D02 M2M CYCLE-STEALING}
+    {D03 M2M TRANSPARENT}
+    {D04 S2M BURST}
+    {D05 S2M CYCLE-STEALING}
+    {D06 S2M TRANSPARENT}
+    {D07 M2S BURST}
+    {D08 M2S CYCLE-STEALING}
+    {D09 M2S TRANSPARENT}
+} {
+    lassign $row id direction mode
+    puts $matrix_fd [format "%-3s %-10s %-15s %10.3f %8.3f %10.3f" \
+        $id $direction $mode $system_fmax_mhz $dma_fmax_mhz $iommu_fmax_mhz]
+}
+puts $matrix_fd "------------------------------------------------------------"
+puts $matrix_fd "Use dma_throughput.log for per-case cycles and MB/s."
+close $matrix_fd
+
 puts "Created $summary_path"
 puts "Created [file join $report_dir dma_core_internal_timing.rpt]"
 puts "Created [file join $report_dir iommu_core_internal_timing.rpt]"
+puts "Created $matrix_fmax_path"
