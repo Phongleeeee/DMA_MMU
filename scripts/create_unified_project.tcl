@@ -20,10 +20,12 @@ create_project -force DMA_IOMMU_PicoRV32_Unified $out_dir -part $part_name
 set design_files [list \
     [file join $root_dir "src/PicoRV32/picorv32.v"] \
     [file join $root_dir "src/PicoRV32/picorv32_axil_router.sv"] \
+    [file join $root_dir "src/PicoRV32/picorv32_cpu_mmu.sv"] \
     [file join $root_dir "src/IOMMU/pseudoLRU.sv"] \
     [file join $root_dir "src/IOMMU/dma_iommu_tlb.sv"] \
     [file join $root_dir "src/DMA/dma_descriptor_fifo.sv"] \
     [file join $root_dir "src/DMA/dma_completion_fifo.sv"] \
+    [file join $root_dir "src/DMA/dma_access_controller.sv"] \
     [file join $root_dir "src/DMA/dma_axil_regs.sv"] \
     [file join $root_dir "src/DMA/dma_axi_scheduler.sv"] \
     [file join $root_dir "src/DMA/axi_cdma.v"] \
@@ -71,6 +73,7 @@ add_files -fileset constrs_1 -norecurse \
 set simulation_files [list \
     [file join $root_dir "testbench/tb_dma_mmu_axi_top.sv"] \
     [file join $root_dir "testbench/tb_dma_mmu_picorv32_soc.sv"] \
+    [file join $root_dir "testbench/tb_picorv32_cpu_mmu.sv"] \
     [file join $root_dir "testbench/tb_dma_iommu_picorv32_unified.sv"] \
 ]
 add_files -fileset sim_1 -norecurse $simulation_files
@@ -89,7 +92,9 @@ update_compile_order -fileset sim_1
 set_property target_language Verilog [current_project]
 set_property simulator_language Mixed [current_project]
 set_property target_simulator XSim [current_project]
-set_property xsim.simulate.runtime {20 us} [get_filesets sim_1]
+# The CPU-driven D01-D09 matrix plus the eight-entry descriptor queue
+# completes in about 185 us.  Keep enough headroom for slower host machines.
+set_property xsim.simulate.runtime {2 ms} [get_filesets sim_1]
 
 # Timing-oriented strategies. Testbenches are simulation-only and do not enter
 # synthesis, placement, or routing.

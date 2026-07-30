@@ -49,3 +49,7 @@
 [14240000] E13-E18: special lengths, alignment, and multiple bursts
 [16453000] E19: a new start command is ignored while DMA is busy
 [16813000] Q01: eight-entry descriptor FIFO and queued scatter-gather
+[21654000] Q02: stop-on-error preserves descriptors after a fault
+[23081000] A01-A03: CPU authorization protects RAM/UART before DMA launch
+[24895000] E20: reset while DMA is actively waiting for peripheral data
+[25248000] ALL DMA/MMU AXI TESTS PASSED

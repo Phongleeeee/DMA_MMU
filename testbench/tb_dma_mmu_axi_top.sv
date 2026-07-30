@@ -998,6 +998,10 @@ module tb_dma_mmu_axi_top #(
     reg [31:0] queue_status;
     reg [31:0] completion_status;
     reg [31:0] completion_transferred_bytes;
+    reg [31:0] access_status;
+    reg [31:0] access_src;
+    reg [31:0] access_dst;
+    reg [31:0] access_len;
     integer queue_timeout;
 
     // Record which queued descriptor actually caused the externally visible
@@ -1790,6 +1794,102 @@ module tb_dma_mmu_axi_top #(
         axil_read(8'h6c, status);
         edge_result(status == 10,
                     "Q02-TOTAL", "completion counter includes eight successes, one later success, and one fault");
+
+        // -------------------------------------------------------------
+        log_message("A01-A03: CPU authorization protects RAM/UART before DMA launch");
+        axil_write(8'h00, 32'h0000_0006); // clear status, enable IRQ
+        axil_write(8'h70, 32'h0000_0001); // manual authorization
+
+        // A01: a legacy command must remain completely outside the data
+        // plane until CPU software explicitly grants the captured request.
+        mem_inst.mem['h000] = 32'ha010_0001;
+        mem_inst.mem['h400] = 32'd0;
+        configure_dma(16'h1000, 16'h2000, 4,
+                      2'd0, 2'd0, 8'd1);
+        ar_before = ar_count;
+        aw_before = aw_count;
+        axil_write(8'h00, 32'h0000_0005); // START + IRQ enable
+        access_status = 0;
+        queue_timeout = 0;
+        while (!access_status[0] && queue_timeout < 100) begin
+            axil_read(8'h74, access_status);
+            queue_timeout = queue_timeout + 1;
+        end
+        axil_read(8'h7c, access_src);
+        axil_read(8'h80, access_dst);
+        axil_read(8'h84, access_len);
+        repeat (10) @(posedge clk);
+        edge_result(access_status[0] && !access_status[1]
+                    && access_status[7:4] == 4'h0
+                    && access_src[15:0] == 16'h1000
+                    && access_dst[15:0] == 16'h2000
+                    && access_len == 4,
+                    "A01-REQ", "CPU read the pending M2M/Burst request metadata");
+        edge_result(ar_count == ar_before && aw_count == aw_before
+                    && mem_inst.mem['h400] == 0 && irq,
+                    "A01-BLOCK", "no AXI transaction reached RAM before CPU grant; request raised IRQ");
+        axil_write(8'h78, 32'h0000_0001); // GRANT
+        wait_dma(status);
+        axil_read(8'h74, access_status);
+        edge_result(!status[2] && mem_inst.mem['h400] == 32'ha010_0001
+                    && !access_status[1:0],
+                    "A01-GRANT", "grant launched DMA, copied exact data, and permission closed at completion");
+
+        // A02: denial is reported as fault 0x70 and must not leak a single
+        // address/data beat to memory.
+        axil_write(8'h00, 32'h0000_0006);
+        mem_inst.mem['h001] = 32'ha020_0002;
+        mem_inst.mem['h401] = 32'd0;
+        configure_dma(16'h1004, 16'h2004, 4,
+                      2'd0, 2'd0, 8'd1);
+        ar_before = ar_count;
+        aw_before = aw_count;
+        start_dma();
+        wait (dut.access_request_pending);
+        axil_write(8'h78, 32'h0000_0002); // DENY
+        wait_dma(status);
+        axil_read(8'h74, access_status);
+        edge_result(status[2] && status[15:8] == 8'h70
+                    && access_status[2],
+                    "A02-DENY", "CPU denial returned dedicated access fault 0x70");
+        edge_result(ar_count == ar_before && aw_count == aw_before
+                    && mem_inst.mem['h401] == 0,
+                    "A02-BLOCK", "denied DMA generated no AXI read/write and changed no RAM data");
+        axil_write(8'h78, 32'h0000_0004); // clear denied sticky
+
+        // A03: queued/scatter-gather descriptors use the same handshake and
+        // expose their descriptor ID to CPU policy software.
+        axil_write(8'h00, 32'h0000_0006);
+        mem_inst.mem['h002] = 32'ha030_0003;
+        mem_inst.mem['h402] = 32'd0;
+        enqueue_descriptor(16'h1008, 16'h2008, 16'd4,
+                           2'd0, 2'd0, 8'd1, 1'b1, 8'ha3, 16'd0);
+        access_status = 0;
+        queue_timeout = 0;
+        while (!access_status[0] && queue_timeout < 100) begin
+            axil_read(8'h74, access_status);
+            queue_timeout = queue_timeout + 1;
+        end
+        edge_result(access_status[0] && access_status[3]
+                    && access_status[15:8] == 8'ha3,
+                    "A03-QUEUE", "queued descriptor requested permission with ID 0xA3");
+        axil_write(8'h78, 32'h0000_0001);
+        queue_status = 0;
+        queue_timeout = 0;
+        while (!queue_status[13] && queue_timeout < 5000) begin
+            axil_read(8'h5c, queue_status);
+            queue_timeout = queue_timeout + 1;
+        end
+        pop_completion(completion_status, completion_transferred_bytes);
+        edge_result(completion_status[31:24] == 8'ha3
+                    && completion_status[2:0] == 3'b011
+                    && completion_transferred_bytes == 4
+                    && mem_inst.mem['h402] == 32'ha030_0003,
+                    "A03-COMP", "granted queued descriptor completed with correct ID, bytes, and data");
+
+        // Restore original automatic behavior before the legacy reset test.
+        axil_write(8'h70, 32'h0000_0000);
+        axil_write(8'h00, 32'h0000_0002);
 
         // -------------------------------------------------------------
         log_message("E20: reset while DMA is actively waiting for peripheral data");

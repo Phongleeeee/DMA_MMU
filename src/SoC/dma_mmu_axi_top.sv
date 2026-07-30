@@ -129,6 +129,15 @@ module dma_mmu_axi_top #(
     logic [1:0] legacy_cfg_transfer_type;
     logic [1:0] legacy_cfg_dma_mode;
     logic [7:0] legacy_cfg_burst_words;
+    logic launch_request;
+    logic [AXI_ADDR_WIDTH-1:0] launch_request_src;
+    logic [AXI_ADDR_WIDTH-1:0] launch_request_dst;
+    logic [LEN_WIDTH-1:0] launch_request_len;
+    logic [1:0] launch_request_type;
+    logic [1:0] launch_request_mode;
+    logic [7:0] launch_request_burst;
+    logic launch_request_queued;
+    logic [7:0] launch_request_id;
     logic scheduler_cfg_start;
     logic [AXI_ADDR_WIDTH-1:0] scheduler_cfg_src_vaddr;
     logic [AXI_ADDR_WIDTH-1:0] scheduler_cfg_dst_vaddr;
@@ -143,7 +152,27 @@ module dma_mmu_axi_top #(
     logic dma_done;
     logic dma_fault;
     logic [7:0] dma_fault_code;
+    logic scheduler_dma_done;
+    logic scheduler_dma_fault;
+    logic [7:0] scheduler_dma_fault_code;
     logic control_busy;
+
+    logic access_manual_enable;
+    logic access_grant_cmd;
+    logic access_deny_cmd;
+    logic access_clear_denied_cmd;
+    logic access_request_pending;
+    logic access_grant_active;
+    logic access_denied_sticky;
+    logic access_denied_pulse;
+    logic [AXI_ADDR_WIDTH-1:0] access_request_src;
+    logic [AXI_ADDR_WIDTH-1:0] access_request_dst;
+    logic [LEN_WIDTH-1:0] access_request_len;
+    logic [1:0] access_request_type;
+    logic [1:0] access_request_mode;
+    logic [7:0] access_request_burst;
+    logic access_request_queued;
+    logic [7:0] access_request_id;
 
     logic desc_push;
     logic [AXI_ADDR_WIDTH-1:0] desc_push_src;
@@ -253,6 +282,21 @@ module dma_mmu_axi_top #(
         .dma_fault_code_i(dma_fault_code),
         .dma_done_irq_i(queue_active_q ? active_irq_q : 1'b1),
         .irq_o,
+        .access_manual_enable_o(access_manual_enable),
+        .access_grant_o(access_grant_cmd),
+        .access_deny_o(access_deny_cmd),
+        .access_clear_denied_o(access_clear_denied_cmd),
+        .access_request_pending_i(access_request_pending),
+        .access_grant_active_i(access_grant_active),
+        .access_denied_sticky_i(access_denied_sticky),
+        .access_request_src_i(access_request_src),
+        .access_request_dst_i(access_request_dst),
+        .access_request_len_i(access_request_len),
+        .access_request_type_i(access_request_type),
+        .access_request_mode_i(access_request_mode),
+        .access_request_burst_i(access_request_burst),
+        .access_request_queued_i(access_request_queued),
+        .access_request_id_i(access_request_id),
         .desc_push_o(desc_push),
         .desc_src_addr_o(desc_push_src),
         .desc_dst_addr_o(desc_push_dst),
@@ -363,7 +407,8 @@ module dma_mmu_axi_top #(
     );
 
     assign control_busy = dma_busy || queue_active_q
-                        || queue_launch_pending_q || !desc_queue_empty;
+                        || queue_launch_pending_q || !desc_queue_empty
+                        || access_request_pending || access_grant_active;
 
     // Pop and register a descriptor only when the scheduler and completion
     // path can both accept it.  Registering the FIFO head also breaks the
@@ -375,6 +420,7 @@ module dma_mmu_axi_top #(
                           && !queue_paused_q
                           && !completion_full
                           && !dma_busy && !dma_done && !dma_fault
+                          && !access_request_pending && !access_grant_active
                           && !legacy_cfg_start;
 
     always_ff @(posedge aclk or negedge aresetn) begin
@@ -430,26 +476,74 @@ module dma_mmu_axi_top #(
         end
     end
 
-    assign scheduler_cfg_start = legacy_cfg_start
-                               || queue_launch_pending_q;
-    assign scheduler_cfg_src_vaddr = queue_active_q
-                                   ? active_src_q
-                                   : legacy_cfg_src_vaddr;
-    assign scheduler_cfg_dst_vaddr = queue_active_q
-                                   ? active_dst_q
-                                   : legacy_cfg_dst_vaddr;
-    assign scheduler_cfg_length_bytes = queue_active_q
-                                      ? active_len_q
-                                      : legacy_cfg_length_bytes;
-    assign scheduler_cfg_transfer_type = queue_active_q
-                                       ? active_type_q
-                                       : legacy_cfg_transfer_type;
-    assign scheduler_cfg_dma_mode = queue_active_q
-                                  ? active_mode_q
-                                  : legacy_cfg_dma_mode;
-    assign scheduler_cfg_burst_words = queue_active_q
-                                     ? active_burst_q
-                                     : legacy_cfg_burst_words;
+    assign launch_request = legacy_cfg_start || queue_launch_pending_q;
+    assign launch_request_src = queue_active_q
+                              ? active_src_q : legacy_cfg_src_vaddr;
+    assign launch_request_dst = queue_active_q
+                              ? active_dst_q : legacy_cfg_dst_vaddr;
+    assign launch_request_len = queue_active_q
+                              ? active_len_q : legacy_cfg_length_bytes;
+    assign launch_request_type = queue_active_q
+                               ? active_type_q : legacy_cfg_transfer_type;
+    assign launch_request_mode = queue_active_q
+                               ? active_mode_q : legacy_cfg_dma_mode;
+    assign launch_request_burst = queue_active_q
+                                ? active_burst_q : legacy_cfg_burst_words;
+    assign launch_request_queued = queue_active_q;
+    assign launch_request_id = queue_active_q ? active_id_q : 8'd0;
+
+    // A CPU-authorized launch boundary is safer than gating AXI VALID in the
+    // middle of a transaction: DENY occurs before the scheduler, IOMMU, RAM,
+    // or UART observes any request.  Auto mode preserves the original
+    // zero-extra-cycle behavior for all existing firmware and regressions.
+    dma_access_controller #(
+        .ADDR_WIDTH(AXI_ADDR_WIDTH),
+        .LEN_WIDTH(LEN_WIDTH)
+    ) access_controller_inst (
+        .clk_i(aclk),
+        .rst_ni(aresetn),
+        .manual_enable_i(access_manual_enable),
+        .grant_i(access_grant_cmd),
+        .deny_i(access_deny_cmd),
+        .clear_denied_i(access_clear_denied_cmd),
+        .launch_valid_i(launch_request),
+        .launch_src_i(launch_request_src),
+        .launch_dst_i(launch_request_dst),
+        .launch_len_i(launch_request_len),
+        .launch_type_i(launch_request_type),
+        .launch_mode_i(launch_request_mode),
+        .launch_burst_i(launch_request_burst),
+        .launch_queued_i(launch_request_queued),
+        .launch_id_i(launch_request_id),
+        .transfer_done_i(scheduler_dma_done),
+        .transfer_fault_i(scheduler_dma_fault),
+        .scheduler_start_o(scheduler_cfg_start),
+        .scheduler_src_o(scheduler_cfg_src_vaddr),
+        .scheduler_dst_o(scheduler_cfg_dst_vaddr),
+        .scheduler_len_o(scheduler_cfg_length_bytes),
+        .scheduler_type_o(scheduler_cfg_transfer_type),
+        .scheduler_mode_o(scheduler_cfg_dma_mode),
+        .scheduler_burst_o(scheduler_cfg_burst_words),
+        .request_pending_o(access_request_pending),
+        .grant_active_o(access_grant_active),
+        .denied_sticky_o(access_denied_sticky),
+        .denied_pulse_o(access_denied_pulse),
+        .request_src_o(access_request_src),
+        .request_dst_o(access_request_dst),
+        .request_len_o(access_request_len),
+        .request_type_o(access_request_type),
+        .request_mode_o(access_request_mode),
+        .request_burst_o(access_request_burst),
+        .request_queued_o(access_request_queued),
+        .request_id_o(access_request_id)
+    );
+
+    localparam logic [7:0] FAULT_CPU_ACCESS_DENIED = 8'h70;
+    assign dma_done = scheduler_dma_done;
+    assign dma_fault = scheduler_dma_fault || access_denied_pulse;
+    assign dma_fault_code = access_denied_pulse
+                          ? FAULT_CPU_ACCESS_DENIED
+                          : scheduler_dma_fault_code;
 
     // ---------------------------------------------------------------------
     // IOMMU and scheduler
@@ -536,9 +630,9 @@ module dma_mmu_axi_top #(
         .cpu_bus_idle_i,
         .translation_invalidate_i(pt_write || tlb_invalidate),
         .busy_o(dma_busy),
-        .done_o(dma_done),
-        .fault_o(dma_fault),
-        .fault_code_o(dma_fault_code),
+        .done_o(scheduler_dma_done),
+        .fault_o(scheduler_dma_fault),
+        .fault_code_o(scheduler_dma_fault_code),
         .iommu_req_valid_o(iommu_req_valid),
         .iommu_req_ready_i(iommu_req_ready),
         .iommu_req_vaddr_o(iommu_req_vaddr),

@@ -25,7 +25,8 @@ ensure_descriptor_queue_sources $root_dir
 file mkdir [file join $root_dir "reports"]
 set_property top tb_dma_iommu_picorv32_unified [get_filesets sim_1]
 set_property top_auto_set 0 [get_filesets sim_1]
-set_property xsim.simulate.runtime {100 us} [get_filesets sim_1]
+# The complete firmware/RTL regression currently completes in about 185 us.
+set_property xsim.simulate.runtime {2 ms} [get_filesets sim_1]
 update_compile_order -fileset sim_1
 
 launch_simulation

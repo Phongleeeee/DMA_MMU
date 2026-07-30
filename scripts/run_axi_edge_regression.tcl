@@ -2,7 +2,12 @@
 # project.  This avoids locking the main GUI project when Vivado is open.
 set script_dir [file dirname [file normalize [info script]]]
 set root_dir   [file normalize [file join $script_dir ".."]]
-set out_dir    [file join $root_dir "build/vivado/axi_edge_regression_verify"]
+if {[info exists ::env(DMA_EDGE_OUT_DIR)]
+        && $::env(DMA_EDGE_OUT_DIR) ne ""} {
+    set out_dir [file normalize $::env(DMA_EDGE_OUT_DIR)]
+} else {
+    set out_dir [file join $root_dir "build/vivado/axi_edge_regression_verify"]
+}
 
 catch {close_sim}
 catch {close_project}
@@ -14,6 +19,7 @@ set design_files [list \
     [file join $root_dir "src/IOMMU/dma_iommu_tlb.sv"] \
     [file join $root_dir "src/DMA/dma_descriptor_fifo.sv"] \
     [file join $root_dir "src/DMA/dma_completion_fifo.sv"] \
+    [file join $root_dir "src/DMA/dma_access_controller.sv"] \
     [file join $root_dir "src/DMA/dma_axil_regs.sv"] \
     [file join $root_dir "src/DMA/dma_axi_scheduler.sv"] \
     [file join $root_dir "src/DMA/axi_cdma.v"] \

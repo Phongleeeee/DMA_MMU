@@ -170,3 +170,5 @@ D07 M2S        BURST             28  171.420  1  0     7     0   0        0
 D08 M2S        CYCLE-STEAL      126   38.093  8  0     0     0   7        0
 D09 M2S        TRANSPARENT      119   40.334  8  0     0     0   0       29
 NOTE: Burst must use multi-beat AXI; Cycle-Stealing must show GAP cycles; Transparent must show CPU-WAIT cycles.
+------------------------------------------------------------
+END OF THROUGHPUT REPORT

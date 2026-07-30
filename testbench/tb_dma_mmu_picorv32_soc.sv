@@ -32,7 +32,12 @@ module tb_dma_mmu_picorv32_soc #(
     logic [2:0] s2m_checked;
     logic [2:0] m2s_checked;
     logic queue_checked;
+    logic cpu_mmu_checked;
     logic capture_m2s;
+    logic access_pending_d;
+    integer access_request_count;
+    integer access_grant_count;
+    integer access_deny_count;
 
     always #(SIM_CLOCK_PERIOD_NS/2.0) clk = ~clk;
 
@@ -119,7 +124,12 @@ module tb_dma_mmu_picorv32_soc #(
         s2m_checked = 3'b000;
         m2s_checked = 3'b000;
         queue_checked = 1'b0;
+        cpu_mmu_checked = 1'b0;
         capture_m2s = 1'b0;
+        access_pending_d = 1'b0;
+        access_request_count = 0;
+        access_grant_count = 0;
+        access_deny_count = 0;
 
         log_fd = $fopen(LOG_PATH, "w");
         if (log_fd == 0) begin
@@ -329,6 +339,48 @@ module tb_dma_mmu_picorv32_soc #(
     end
 
     always @(posedge clk) begin
+        if (!rst_n) begin
+            access_pending_d = 1'b0;
+        end else begin
+            if (dut.dma_iommu_inst.access_request_pending
+                && !access_pending_d) begin
+                access_request_count = access_request_count + 1;
+                soc_log($sformatf(
+                    "ACCESS REQUEST[%0d]: id=0x%02x queued=%0d type=%0d mode=%0d src=0x%04x dst=0x%04x length=%0d",
+                    access_request_count,
+                    dut.dma_iommu_inst.access_request_id,
+                    dut.dma_iommu_inst.access_request_queued,
+                    dut.dma_iommu_inst.access_request_type,
+                    dut.dma_iommu_inst.access_request_mode,
+                    dut.dma_iommu_inst.access_request_src,
+                    dut.dma_iommu_inst.access_request_dst,
+                    dut.dma_iommu_inst.access_request_len));
+            end
+
+            if (dut.dma_iommu_inst.access_grant_cmd) begin
+                access_grant_count = access_grant_count + 1;
+                soc_log($sformatf(
+                    "CPU GRANT[%0d]: request accepted; DMA may now reach IOMMU/AXI/UART",
+                    access_grant_count));
+            end
+
+            if (dut.dma_iommu_inst.access_deny_cmd) begin
+                access_deny_count = access_deny_count + 1;
+                soc_log($sformatf(
+                    "CPU DENY[%0d]: request blocked before all data interfaces",
+                    access_deny_count));
+            end
+
+            if (dut.dma_iommu_inst.access_request_pending
+                && dut.dma_iommu_inst.scheduler_cfg_start) begin
+                $error("scheduler started while CPU access request was pending");
+                complete_soc_test(1'b0,
+                    "SOC TEST FAILED: DMA bypassed CPU access authorization");
+            end
+
+            access_pending_d = dut.dma_iommu_inst.access_request_pending;
+        end
+
         if (!test_done_o && rst_n && cpu_trap) begin
             $error("PicoRV32 entered trap state");
             complete_soc_test(1'b0,
@@ -371,6 +423,25 @@ module tb_dma_mmu_picorv32_soc #(
             end else begin
                 case (tx_byte)
                     8'h53: soc_log("FIRMWARE START: PicoRV32 is executing the D01-D09 matrix"); // S
+
+                    8'h4d: begin // M: CPU-side MMU self-test completed
+                        if (dut.system_ram_inst.mem[16'h3000 >> 2]
+                                !== 32'hc0de_c0de
+                            || !dut.cpu_mmu_enabled
+                            || dut.cpu_mmu_fault_irq
+                            || dut.cpu_mmu_tlb_misses == 0) begin
+                            $error("CPU-side MMU translation self-test failed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: CPU MMU VA-to-PA translation");
+                        end else begin
+                            cpu_mmu_checked = 1'b1;
+                            soc_log($sformatf(
+                                "PASS CPU MMU: VA 0x00008000 -> PA 0x00003000, RAM=0x%08x, TLB hits=%0d misses=%0d",
+                                dut.system_ram_inst.mem[16'h3000 >> 2],
+                                dut.cpu_mmu_tlb_hits,
+                                dut.cpu_mmu_tlb_misses));
+                        end
+                    end
 
                     8'h31: verify_m2m(0); // D01 completion
                     8'h32: verify_m2m(1); // D02 completion
@@ -500,11 +571,16 @@ module tb_dma_mmu_picorv32_soc #(
                         if (m2m_checked !== 3'b111
                             || s2m_checked !== 3'b111
                             || m2s_checked !== 3'b111
-                            || !queue_checked) begin
+                            || !queue_checked
+                            || !cpu_mmu_checked
+                            || access_request_count != 17
+                            || access_grant_count != 17
+                            || access_deny_count != 0) begin
                             $error("Firmware pass arrived before all nine checks completed");
                             complete_soc_test(1'b0,
-                                "SOC TEST FAILED: incomplete D01-D09/Q01 verification");
+                                "SOC TEST FAILED: incomplete D01-D09/Q01/access-controller verification");
                         end else begin
+                            soc_log("PASS ACCESS CONTROL: 17 real requests, 17 CPU grants, 0 denies, 0 authorization bypasses");
                             soc_log("PASS: PicoRV32 executed all 3 directions x 3 modes plus the eight-entry descriptor queue");
                             complete_soc_test(1'b1,
                                 "SOC TEST PASSED: D01-D09 plus CPU-driven descriptor FIFO/scatter-gather Q01");

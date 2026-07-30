@@ -21,6 +21,21 @@ table entries for pages `0x4000` to `0x7000`.  It polls the real DMA status,
 rejects any IOMMU/DMA fault, compares every memory destination, and emits `P`
 only after all nine commands complete successfully.
 
+The firmware then enables manual DMA authorization at register `0x70`.
+Before each transfer, hardware holds the complete request and sets
+`ACCESS_STATUS.pending`.  PicoRV32 reads the requested addresses, byte count,
+direction, mode, queued flag, and ID.  It grants only the allowed page policy
+(M2M page 4 to 5, UART-to-memory page 6, memory-to-UART page 7); all other
+requests are denied before any AXI4 or AXI-Stream transaction.  The same check
+is repeated separately for all eight queued descriptors.
+
+Before the DMA test matrix, firmware also programs the independent CPU-side
+MMU at `0x3000_0000`.  It creates executable/readable identity mappings for
+code, writable identity mappings for stack and DMA buffers, and a deliberately
+non-identity mapping `VA 0x00008000 -> PA 0x00003000`.  A write/read through
+that VA and the physical AXI RAM contents are self-checked before marker `M` is
+emitted.  The CPU MMU and DMA IOMMU remain separate protection domains.
+
 The firmware then submits Q01: eight independent M2M descriptors (IDs
 `0x40..0x47`) to the hardware FIFO before allowing the queue to run.  It waits
 for eight real completions, verifies all eight scattered RAM destinations,

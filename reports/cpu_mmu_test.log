@@ -1,0 +1,35 @@
+[0] CPU-SIDE MMU SELF-CHECK START
+[110000] PASS: write response at 0x00001000
+[110000] PASS: disabled MMU bypasses RAM address
+[150000] PASS: write response at 0x30000000
+[190000] PASS: write response at 0x30000004
+[230000] PASS: write response at 0x30000008
+[270000] PASS: write response at 0x3000000c
+[310000] PASS: write response at 0x30000014
+[310000] PASS: MMU enable register
+[390000] PASS: write response at 0x00008004
+[390000] PASS: write VA 0x8004 reaches physical RAM 0x3004
+[450000] PASS: read response at 0x00008004
+[450000] PASS: read translation and TLB hit preserve data
+[450000] PASS: TLB hit/miss counters advance
+[500000] PASS: read response at 0x00008004
+[500000] PASS: execute permission fault blocks RAM and raises IRQ
+[540000] PASS: write response at 0x30000010
+[540000] PASS: fault clear releases IRQ
+[610000] PASS: write response at 0x00009000
+[610000] PASS: unmapped write is blocked before physical AXI
+[640000] PASS: read response at 0x30000018
+[640000] PASS: page-fault status is sticky
+[680000] PASS: write response at 0x30000010
+[720000] PASS: write response at 0x30000000
+[760000] PASS: write response at 0x30000004
+[800000] PASS: write response at 0x30000008
+[840000] PASS: write response at 0x3000000c
+[910000] PASS: write response at 0x0000a000
+[910000] PASS: write-permission fault blocks physical AXI write
+[950000] PASS: write response at 0x30000010
+[1010000] PASS: read response at 0x0000a000
+[1010000] PASS: read-only mapping still permits read
+[1060000] PASS: write response at 0x10000040
+[1060000] PASS: physical MMIO bypass reaches downstream router
+[1060000] ALL CPU MMU TESTS PASSED

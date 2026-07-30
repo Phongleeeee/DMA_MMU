@@ -50,8 +50,15 @@ module dma_mmu_picorv32_soc #(
     wire [31:0] cpu_rdata;
     wire [31:0] cpu_irq;
     wire [31:0] cpu_eoi;
+    wire cpu_mmu_fault_irq;
+    wire cpu_mmu_enabled;
+    wire cpu_mmu_idle;
+    wire [31:0] cpu_mmu_tlb_hits;
+    wire [31:0] cpu_mmu_tlb_misses;
 
-    assign cpu_irq = {26'd0, dma_irq_o, uart_irq_o, 4'd0};
+    // IRQ bit 6 is reserved for CPU-side MMU faults.  Existing DMA/UART IRQ
+    // positions stay unchanged so old firmware remains compatible.
+    assign cpu_irq = {25'd0, cpu_mmu_fault_irq, dma_irq_o, uart_irq_o, 4'd0};
 
     picorv32_axi #(
         .ENABLE_COUNTERS(1),
@@ -98,6 +105,55 @@ module dma_mmu_picorv32_soc #(
         .irq(cpu_irq),
         .eoi(cpu_eoi),
         .trace_valid(), .trace_data()
+    );
+
+    // ------------------------------------------------------------------
+    // CPU-side MMU.  CPU RAM accesses are virtual and translated here;
+    // physical MMIO windows (DMA/UART) bypass translation.  This is separate
+    // from the DMA-side IOMMU inside dma_mmu_axi_top.
+    // ------------------------------------------------------------------
+    wire cpu_bus_awvalid, cpu_bus_awready;
+    wire [31:0] cpu_bus_awaddr;
+    wire [2:0] cpu_bus_awprot;
+    wire cpu_bus_wvalid, cpu_bus_wready;
+    wire [31:0] cpu_bus_wdata;
+    wire [3:0] cpu_bus_wstrb;
+    wire cpu_bus_bvalid, cpu_bus_bready;
+    wire [1:0] cpu_bus_bresp;
+    wire cpu_bus_arvalid, cpu_bus_arready;
+    wire [31:0] cpu_bus_araddr;
+    wire [2:0] cpu_bus_arprot;
+    wire cpu_bus_rvalid, cpu_bus_rready;
+    wire [31:0] cpu_bus_rdata;
+    wire [1:0] cpu_bus_rresp;
+
+    picorv32_cpu_mmu cpu_mmu_inst (
+        .clk_i(clk_i), .rst_ni(rst_ni),
+        .s_axil_awaddr(cpu_awaddr), .s_axil_awprot(cpu_awprot),
+        .s_axil_awvalid(cpu_awvalid), .s_axil_awready(cpu_awready),
+        .s_axil_wdata(cpu_wdata), .s_axil_wstrb(cpu_wstrb),
+        .s_axil_wvalid(cpu_wvalid), .s_axil_wready(cpu_wready),
+        .s_axil_bresp(), .s_axil_bvalid(cpu_bvalid),
+        .s_axil_bready(cpu_bready),
+        .s_axil_araddr(cpu_araddr), .s_axil_arprot(cpu_arprot),
+        .s_axil_arvalid(cpu_arvalid), .s_axil_arready(cpu_arready),
+        .s_axil_rdata(cpu_rdata), .s_axil_rresp(),
+        .s_axil_rvalid(cpu_rvalid), .s_axil_rready(cpu_rready),
+
+        .m_axil_awaddr(cpu_bus_awaddr), .m_axil_awprot(cpu_bus_awprot),
+        .m_axil_awvalid(cpu_bus_awvalid), .m_axil_awready(cpu_bus_awready),
+        .m_axil_wdata(cpu_bus_wdata), .m_axil_wstrb(cpu_bus_wstrb),
+        .m_axil_wvalid(cpu_bus_wvalid), .m_axil_wready(cpu_bus_wready),
+        .m_axil_bresp(cpu_bus_bresp), .m_axil_bvalid(cpu_bus_bvalid),
+        .m_axil_bready(cpu_bus_bready),
+        .m_axil_araddr(cpu_bus_araddr), .m_axil_arprot(cpu_bus_arprot),
+        .m_axil_arvalid(cpu_bus_arvalid), .m_axil_arready(cpu_bus_arready),
+        .m_axil_rdata(cpu_bus_rdata), .m_axil_rresp(cpu_bus_rresp),
+        .m_axil_rvalid(cpu_bus_rvalid), .m_axil_rready(cpu_bus_rready),
+        .fault_irq_o(cpu_mmu_fault_irq), .enabled_o(cpu_mmu_enabled),
+        .cpu_idle_o(cpu_mmu_idle),
+        .tlb_hit_count_o(cpu_mmu_tlb_hits),
+        .tlb_miss_count_o(cpu_mmu_tlb_misses)
     );
 
     // ------------------------------------------------------------------
@@ -149,16 +205,16 @@ module dma_mmu_picorv32_soc #(
         .PERIPH_ADDR_WIDTH(8)
     ) cpu_router_inst (
         .clk_i(clk_i), .rst_ni(rst_ni),
-        .s_axil_awaddr(cpu_awaddr), .s_axil_awprot(cpu_awprot),
-        .s_axil_awvalid(cpu_awvalid), .s_axil_awready(cpu_awready),
-        .s_axil_wdata(cpu_wdata), .s_axil_wstrb(cpu_wstrb),
-        .s_axil_wvalid(cpu_wvalid), .s_axil_wready(cpu_wready),
-        .s_axil_bresp(), .s_axil_bvalid(cpu_bvalid),
-        .s_axil_bready(cpu_bready),
-        .s_axil_araddr(cpu_araddr), .s_axil_arprot(cpu_arprot),
-        .s_axil_arvalid(cpu_arvalid), .s_axil_arready(cpu_arready),
-        .s_axil_rdata(cpu_rdata), .s_axil_rresp(),
-        .s_axil_rvalid(cpu_rvalid), .s_axil_rready(cpu_rready),
+        .s_axil_awaddr(cpu_bus_awaddr), .s_axil_awprot(cpu_bus_awprot),
+        .s_axil_awvalid(cpu_bus_awvalid), .s_axil_awready(cpu_bus_awready),
+        .s_axil_wdata(cpu_bus_wdata), .s_axil_wstrb(cpu_bus_wstrb),
+        .s_axil_wvalid(cpu_bus_wvalid), .s_axil_wready(cpu_bus_wready),
+        .s_axil_bresp(cpu_bus_bresp), .s_axil_bvalid(cpu_bus_bvalid),
+        .s_axil_bready(cpu_bus_bready),
+        .s_axil_araddr(cpu_bus_araddr), .s_axil_arprot(cpu_bus_arprot),
+        .s_axil_arvalid(cpu_bus_arvalid), .s_axil_arready(cpu_bus_arready),
+        .s_axil_rdata(cpu_bus_rdata), .s_axil_rresp(cpu_bus_rresp),
+        .s_axil_rvalid(cpu_bus_rvalid), .s_axil_rready(cpu_bus_rready),
 
         .m_ram_awaddr(cpu_ram_awaddr), .m_ram_awprot(cpu_ram_awprot),
         .m_ram_awvalid(cpu_ram_awvalid), .m_ram_awready(cpu_ram_awready),
@@ -235,7 +291,7 @@ module dma_mmu_picorv32_soc #(
         .AXI_MAX_BURST_LEN(16)
     ) dma_iommu_inst (
         .aclk(clk_i), .aresetn(rst_ni),
-        .cpu_bus_idle_i(cpu_bus_idle), .irq_o(dma_irq_o),
+        .cpu_bus_idle_i(cpu_bus_idle && cpu_mmu_idle), .irq_o(dma_irq_o),
         .s_axil_awaddr(dma_axil_awaddr), .s_axil_awprot(dma_axil_awprot),
         .s_axil_awvalid(dma_axil_awvalid), .s_axil_awready(dma_axil_awready),
         .s_axil_wdata(dma_axil_wdata), .s_axil_wstrb(dma_axil_wstrb),

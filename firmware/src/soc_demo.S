@@ -17,6 +17,7 @@
  *
  * UART verification protocol:
  *   S           firmware started
+ *   M           CPU-side MMU translated VA 0x8000 to physical RAM 0x3000
  *   1..3        D01..D03 completed and memory comparison passed
  *   A/B/C       request UART input for D04/D05/D06
  *   4..6        D04..D06 completed and memory comparison passed
@@ -41,6 +42,67 @@ _start:
     addi  x2, x0, 4
     sw    x2, 0(x1)            /* Fast simulation UART divider. */
     addi  x2, x0, 'S'
+    sw    x2, 4(x1)
+
+    /* -------------------------------------------------------------- */
+    /* Configure the CPU-side MMU.  MMIO at 0x1/0x2/0x3... bypasses   */
+    /* translation, while PicoRV32 code/data in low RAM use the table. */
+    /* -------------------------------------------------------------- */
+    lui   x12, 0x30000         /* CPU MMU register base. */
+
+    /* PT[0]: code page, identity mapped, valid/read/execute. */
+    sw    x0, 0x00(x12)
+    sw    x0, 0x04(x12)
+    sw    x0, 0x08(x12)
+    addi  x2, x0, 11
+    sw    x2, 0x0c(x12)
+
+    /* PT[15]: stack page, identity mapped, valid/read/write. */
+    addi  x2, x0, 15
+    sw    x2, 0x00(x12)
+    sw    x2, 0x04(x12)
+    sw    x2, 0x08(x12)
+    addi  x2, x0, 7
+    sw    x2, 0x0c(x12)
+
+    /* PT[4..7]: existing DMA test buffers, identity mapped R/W. */
+    addi  x10, x0, 4
+cpu_mmu_identity_loop:
+    sw    x10, 0x00(x12)
+    sw    x10, 0x04(x12)
+    sw    x10, 0x08(x12)
+    addi  x2, x0, 7
+    sw    x2, 0x0c(x12)
+    addi  x10, x10, 1
+    addi  x11, x0, 8
+    bne   x10, x11, cpu_mmu_identity_loop
+
+    /* PT[8]: non-identity mapping, virtual page 8 -> physical page 3. */
+    addi  x2, x0, 8
+    sw    x2, 0x00(x12)
+    sw    x2, 0x04(x12)
+    addi  x2, x0, 3
+    sw    x2, 0x08(x12)
+    addi  x2, x0, 7
+    sw    x2, 0x0c(x12)
+
+    addi  x2, x0, 3           /* Invalidate TLB and clear counters. */
+    sw    x2, 0x10(x12)
+    addi  x2, x0, 1
+    sw    x2, 0x14(x12)        /* Enable CPU translation. */
+
+    lui   x10, 0x8             /* CPU virtual address 0x0000_8000. */
+    li    x7, 0xc0dec0de
+    sw    x7, 0(x10)
+    lw    x6, 0(x10)
+    bne   x6, x7, fail
+    lw    x6, 0x18(x12)
+    andi  x6, x6, 3            /* enabled=1, fault_pending=0. */
+    addi  x7, x0, 1
+    bne   x6, x7, fail
+    lw    x6, 0x24(x12)        /* At least one TLB miss must occur. */
+    beq   x6, x0, fail
+    addi  x2, x0, 'M'
     sw    x2, 4(x1)
 
     /* -------------------------------------------------------------- */
@@ -130,6 +192,13 @@ _start:
     addi  x2, x0, 3
     sw    x2, 0x2c(x3)
 
+    /* Enable CPU-authorized DMA access.  From this point each legacy or
+     * queued descriptor is held before the IOMMU/data engines.  Firmware
+     * must inspect the captured request and explicitly GRANT or DENY it.
+     */
+    addi  x2, x0, 1
+    sw    x2, 0x70(x3)         /* ACCESS_CTRL.manual_enable = 1. */
+
     /* ============================================================== */
     /* D01: memory -> memory, Burst.                                  */
     /* ============================================================== */
@@ -143,6 +212,7 @@ _start:
     sw    x2, 0x14(x3)         /* burst_words=4, mode=0, type=0. */
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     jal   x31, poll_dma
 
     lw    x6, 0x00(x5)
@@ -175,6 +245,7 @@ _start:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     jal   x31, poll_dma
 
     lw    x6, 0x20(x5)
@@ -201,6 +272,7 @@ _start:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     jal   x31, poll_dma
 
     lw    x6, 0x40(x5)
@@ -225,6 +297,7 @@ _start:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     addi  x2, x0, 'A'          /* Request physical UART bytes A0..A7. */
     sw    x2, 4(x1)
     jal   x31, poll_dma
@@ -252,6 +325,7 @@ _start:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     addi  x2, x0, 'B'          /* Request physical UART bytes B0..B7. */
     sw    x2, 4(x1)
     jal   x31, poll_dma
@@ -279,6 +353,7 @@ _start:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     addi  x2, x0, 'C'          /* Request physical UART bytes C0..C7. */
     sw    x2, 4(x1)
     jal   x31, poll_dma
@@ -307,6 +382,7 @@ _start:
     sw    x2, 4(x1)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     jal   x31, poll_dma
     jal   x31, wait_uart_drain
     addi  x2, x0, '7'
@@ -328,6 +404,7 @@ _start:
     sw    x2, 4(x1)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     jal   x31, poll_dma
     jal   x31, wait_uart_drain
     addi  x2, x0, '8'
@@ -349,6 +426,7 @@ _start:
     sw    x2, 4(x1)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
+    jal   x31, authorize_dma
     jal   x31, poll_dma
     jal   x31, wait_uart_drain
     addi  x2, x0, '9'
@@ -402,6 +480,13 @@ queue_submit_loop:
     sw    x2, 0x58(x3)         /* DESC_COMMAND.RESUME. */
 
 queue_wait_complete:
+    /* Authorize each queued descriptor independently.  This proves that
+     * filling the eight-entry FIFO does not bypass CPU access policy. */
+    lw    x6, 0x74(x3)
+    andi  x7, x6, 1            /* ACCESS_STATUS.pending */
+    beq   x7, x0, queue_check_complete
+    jal   x31, authorize_dma
+queue_check_complete:
     lw    x6, 0x5c(x3)
     srli  x7, x6, 16
     andi  x7, x7, 0xf
@@ -451,6 +536,75 @@ pass:
     sw    x2, 4(x1)
 pass_loop:
     j pass_loop
+
+/* CPU-side access policy for a pending DMA request.
+ *
+ * The request is captured by dma_access_controller before IOMMU lookup,
+ * AXI4, RAM, or UART activity.  The demo policy grants only the memory map
+ * programmed above:
+ *   type 0 M2M: source page 4, destination page 5
+ *   type 1 S2M: destination page 6
+ *   type 2 M2S: source page 7
+ * It also rejects zero length and reserved mode/type values.  The IOMMU
+ * remains the second protection layer and checks mapping, page boundary,
+ * and read/write permission after this CPU grant.
+ */
+authorize_dma:
+authorize_wait_request:
+    lw    x6, 0x74(x3)         /* ACCESS_STATUS */
+    andi  x7, x6, 1
+    beq   x7, x0, authorize_wait_request
+
+    lw    x7, 0x84(x3)         /* ACCESS_LEN */
+    beq   x7, x0, authorize_reject
+
+    srli  x7, x6, 6            /* mode = status[7:6] */
+    andi  x7, x7, 3
+    addi  x2, x0, 3
+    beq   x7, x2, authorize_reject
+
+    srli  x7, x6, 4            /* type = status[5:4] */
+    andi  x7, x7, 3
+    beq   x7, x0, authorize_m2m
+    addi  x2, x0, 1
+    beq   x7, x2, authorize_s2m
+    addi  x2, x0, 2
+    beq   x7, x2, authorize_m2s
+    j     authorize_reject
+
+authorize_m2m:
+    lw    x6, 0x7c(x3)         /* ACCESS_SRC */
+    srli  x6, x6, 12
+    addi  x2, x0, 4
+    bne   x6, x2, authorize_reject
+    lw    x6, 0x80(x3)         /* ACCESS_DST */
+    srli  x6, x6, 12
+    addi  x2, x0, 5
+    bne   x6, x2, authorize_reject
+    j     authorize_grant
+
+authorize_s2m:
+    lw    x6, 0x80(x3)
+    srli  x6, x6, 12
+    addi  x2, x0, 6
+    bne   x6, x2, authorize_reject
+    j     authorize_grant
+
+authorize_m2s:
+    lw    x6, 0x7c(x3)
+    srli  x6, x6, 12
+    addi  x2, x0, 7
+    bne   x6, x2, authorize_reject
+
+authorize_grant:
+    addi  x2, x0, 1
+    sw    x2, 0x78(x3)         /* ACCESS_CMD.grant */
+    jalr  x0, 0(x31)
+
+authorize_reject:
+    addi  x2, x0, 2
+    sw    x2, 0x78(x3)         /* ACCESS_CMD.deny, fault code 0x70 */
+    j     fail
 
 /* Poll the real DMA status register.  x31 is the private link register used
  * by this bare-metal firmware; x1 remains the UART base address.

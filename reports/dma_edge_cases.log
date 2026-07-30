@@ -32,3 +32,40 @@ Clock=149.993 MHz, DATA_WIDTH=32 bits, PAGE_SIZE=4096 bytes
 [16813000] PASS E19-DATA original in-flight command completed without corruption
 [18774000] PASS Q01-FULL all eight descriptor slots were occupied while dispatch was paused
 [19034000] PASS  Q01-OVF ninth push was rejected without corrupting FIFO contents
+[20908000] PASS  Q01-RUN eight queued descriptors executed in sequence and generated eight completions
+[20908000] PASS Q01-DATA0 non-contiguous word copied to destination: d5000000
+[20994000] PASS Q01-COMP0 completion ID=0x10 DONE=1 bytes=4
+[20994000] PASS Q01-DATA1 non-contiguous word copied to destination: d5000001
+[21081000] PASS Q01-COMP1 completion ID=0x11 DONE=1 bytes=4
+[21081000] PASS Q01-DATA2 non-contiguous word copied to destination: d5000002
+[21168000] PASS Q01-COMP2 completion ID=0x12 DONE=1 bytes=4
+[21168000] PASS Q01-DATA3 non-contiguous word copied to destination: d5000003
+[21254000] PASS Q01-COMP3 completion ID=0x13 DONE=1 bytes=4
+[21254000] PASS Q01-DATA4 non-contiguous word copied to destination: d5000004
+[21341000] PASS Q01-COMP4 completion ID=0x14 DONE=1 bytes=4
+[21341000] PASS Q01-DATA5 non-contiguous word copied to destination: d5000005
+[21428000] PASS Q01-COMP5 completion ID=0x15 DONE=1 bytes=4
+[21428000] PASS Q01-DATA6 non-contiguous word copied to destination: d5000006
+[21514000] PASS Q01-COMP6 completion ID=0x16 DONE=1 bytes=4
+[21514000] PASS Q01-DATA7 non-contiguous word copied to destination: d5000007
+[21601000] PASS Q01-COMP7 completion ID=0x17 DONE=1 bytes=4
+[21628000] PASS  Q01-POP CPU consumed all completion records
+[21628000] PASS  Q01-IRQ only the final descriptor's IRQ flag raised the interrupt
+[21654000] PASS Q01-TOTAL hardware completion counter recorded eight queued commands
+[22801000] PASS Q02-HALT permission fault halted the queue and retained the following descriptor
+[22801000] PASS Q02-DATA descriptor before fault completed; descriptor after fault did not execute
+[22888000] PASS Q02-COMP0 first descriptor reported successful completion
+[22975000] PASS Q02-COMP1 faulting descriptor reported IOMMU write-permission fault 0x32
+[23055000] PASS Q02-FLUSH software flushed the retained descriptor and cleared halt state
+[23081000] PASS Q02-TOTAL completion counter includes eight successes, one later success, and one fault
+[23521000] PASS  A01-REQ CPU read the pending M2M/Burst request metadata
+[23521000] PASS A01-BLOCK no AXI transaction reached RAM before CPU grant; request raised IRQ
+[23821000] PASS A01-GRANT grant launched DMA, copied exact data, and permission closed at completion
+[24141000] PASS A02-DENY CPU denial returned dedicated access fault 0x70
+[24141000] PASS A02-BLOCK denied DMA generated no AXI read/write and changed no RAM data
+[24468000] PASS A03-QUEUE queued descriptor requested permission with ID 0xA3
+[24828000] PASS A03-COMP granted queued descriptor completed with correct ID, bytes, and data
+[25195000] PASS      E20 mid-transfer reset returned scheduler/registers/AXI outputs to idle with no stale DONE/FAULT
+[25248000] PASS  E20-TLB reset also cleared TLB hit/miss counters
+------------------------------------------------------------
+ALL DMA/IOMMU/AXI EDGE AND ROBUSTNESS TESTS PASSED

@@ -7,6 +7,8 @@ module tb_dma_iommu_picorv32_unified;
     logic axi_pass;
     logic soc_done;
     logic soc_pass;
+    logic cpu_mmu_done;
+    logic cpu_mmu_pass;
     integer log_fd;
 
     tb_dma_mmu_axi_top #(
@@ -27,6 +29,14 @@ module tb_dma_iommu_picorv32_unified;
         .test_pass_o(soc_pass)
     );
 
+    tb_picorv32_cpu_mmu #(
+        .AUTO_FINISH(1'b0),
+        .LOG_PATH("C:/rtl/rtl/Project_Vivado/reports/cpu_mmu_test.log")
+    ) cpu_mmu_verification (
+        .test_done_o(cpu_mmu_done),
+        .test_pass_o(cpu_mmu_pass)
+    );
+
     task automatic unified_log(input string msg);
         begin
             $display("[%0t] %s", $time, msg);
@@ -43,32 +53,35 @@ module tb_dma_iommu_picorv32_unified;
         end
 
         unified_log("UNIFIED CPU + DMA + IOMMU + AXI VERIFICATION START");
-        unified_log("Running PicoRV32 SoC and full DMA/IOMMU AXI tests in parallel");
+        unified_log("Running CPU MMU, PicoRV32 SoC, and DMA/IOMMU AXI tests in parallel");
 
-        wait (axi_done && soc_done);
+        wait (axi_done && soc_done && cpu_mmu_done);
         #1;
         unified_log($sformatf("DMA/IOMMU AXI component: %s",
                              axi_pass ? "PASSED" : "FAILED"));
         unified_log($sformatf("PicoRV32 CPU/SoC component: %s",
                              soc_pass ? "PASSED" : "FAILED"));
+        unified_log($sformatf("CPU-side MMU protection component: %s",
+                             cpu_mmu_pass ? "PASSED" : "FAILED"));
 
-        if (axi_pass && soc_pass)
+        if (axi_pass && soc_pass && cpu_mmu_pass)
             unified_log("ALL UNIFIED CPU/DMA/IOMMU/AXI TESTS PASSED");
         else
             unified_log("UNIFIED VERIFICATION FAILED");
 
         $fclose(log_fd);
         log_fd = 0;
-        if (!(axi_pass && soc_pass))
+        if (!(axi_pass && soc_pass && cpu_mmu_pass))
             $fatal(1, "Unified verification failed");
         $finish;
     end
 
     initial begin
         #2ms;
-        if (!(axi_done && soc_done)) begin
+        if (!(axi_done && soc_done && cpu_mmu_done)) begin
             unified_log($sformatf(
-                "UNIFIED TIMEOUT: AXI done=%0d, SoC done=%0d", axi_done, soc_done));
+                "UNIFIED TIMEOUT: AXI=%0d SoC=%0d CPU-MMU=%0d",
+                axi_done, soc_done, cpu_mmu_done));
             if (log_fd != 0) begin
                 $fclose(log_fd);
                 log_fd = 0;

@@ -11,7 +11,7 @@ Project_Vivado/
 |-- src/
 |   |-- DMA/       DMA control, scheduler, and three transfer engines
 |   |-- IOMMU/     DMA-side address translation, permissions, TLB, pseudo-LRU
-|   |-- PicoRV32/  PicoRV32 CPU core and CPU AXI4-Lite address router
+|   |-- PicoRV32/  PicoRV32 core, CPU-side MMU, and AXI4-Lite address router
 |   |-- AXI/       Shared AXI infrastructure, arbiters, crossbar, and AXI RAM
 |   |-- UART/      UART engine and AXI4-Lite/AXI-Stream wrapper
 |   `-- SoC/       DMA/IOMMU IP integration and complete SoC top
@@ -36,6 +36,14 @@ Project_Vivado/
 - Vivado project: `build/vivado/unified/DMA_IOMMU_PicoRV32_Unified.xpr`
 - Firmware image: `firmware/build/soc_demo.hex`
 
+## Two independent address-translation domains
+
+The SoC deliberately contains two different translation blocks.  The new
+`picorv32_cpu_mmu` translates PicoRV32 instruction/data virtual addresses and
+checks read/write/execute permissions.  The existing `dma_iommu_tlb` translates
+DMA I/O virtual addresses and protects RAM from DMA masters.  Neither block is
+silently shared or bypassed for the other master.  See `docs/CPU_SIDE_MMU.md`.
+
 ## Rebuild firmware
 
 Run `firmware/build_firmware.cmd`.  It uses the RISC-V compiler bundled with
@@ -56,6 +64,14 @@ FIFO, then resumes it so the DMA copies eight non-contiguous memory regions
 without CPU polling between jobs.  Descriptor order, copied data, completion
 IDs, byte counts, full/overflow handling, per-descriptor IRQ, and stop-on-IOMMU
 fault are self-checked.  See `docs/DESCRIPTOR_QUEUE_SCATTER_GATHER.md`.
+
+The integrated SoC also enables CPU-authorized DMA access.  Every legacy
+command and every queued descriptor is captured before IOMMU lookup, AXI4, or
+AXI-Stream activity.  PicoRV32 reads the captured source, destination, length,
+direction, mode, and descriptor ID, then writes GRANT or DENY.  The firmware
+policy permits only the programmed RAM/UART regions; the IOMMU performs the
+second-stage page, range, and permission checks after a grant.  See
+`docs/DMA_CPU_ACCESS_CONTROL.md`.
 
 ## Recreate the Vivado project
 
@@ -79,5 +95,11 @@ length/alignment, busy-command, and mid-transfer reset conditions.
 - `reports/dma_throughput.log`: cycles and measured MB/s for D01-D09.
 - `reports/dma_edge_cases.log`: self-checking results for D01-D09 and E01-E20.
 - `reports/dma_9case_fmax.log`: post-route system/DMA/IOMMU Fmax.
+- `reports/cpu_mmu_test.log`: CPU-MMU translation, permission and fault tests.
+- `reports/unified_verification.log`: one-run result for CPU MMU, PicoRV32 SoC,
+  DMA/IOMMU, AXI and UART.
 - `docs/DESCRIPTOR_QUEUE_SCATTER_GATHER.md`: queue register map and operation.
+- `docs/DMA_CPU_ACCESS_CONTROL.md`: CPU request/grant/deny access protocol.
+- `docs/CPU_SIDE_MMU.md`: CPU virtual-memory translation, TLB, permissions,
+  register map, and its separation from the DMA-side IOMMU.
 - `scripts/run_axi_edge_regression.tcl`: reproducible isolated XSim regression.

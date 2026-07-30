@@ -46,6 +46,25 @@ module dma_axil_regs #(
     input  logic                         dma_done_irq_i,
     output logic                         irq_o,
 
+    // CPU/DMA access authorization.  Manual mode is disabled after reset so
+    // existing firmware remains fully compatible.  In manual mode software
+    // inspects the captured request and explicitly grants or denies it.
+    output logic                         access_manual_enable_o,
+    output logic                         access_grant_o,
+    output logic                         access_deny_o,
+    output logic                         access_clear_denied_o,
+    input  logic                         access_request_pending_i,
+    input  logic                         access_grant_active_i,
+    input  logic                         access_denied_sticky_i,
+    input  logic [DMA_ADDR_WIDTH-1:0]    access_request_src_i,
+    input  logic [DMA_ADDR_WIDTH-1:0]    access_request_dst_i,
+    input  logic [LEN_WIDTH-1:0]         access_request_len_i,
+    input  logic [1:0]                   access_request_type_i,
+    input  logic [1:0]                   access_request_mode_i,
+    input  logic [7:0]                   access_request_burst_i,
+    input  logic                         access_request_queued_i,
+    input  logic [7:0]                   access_request_id_i,
+
     // Descriptor queue programming interface.  Software first writes the
     // staging registers and then writes DESC_COMMAND.PUSH.
     output logic                         desc_push_o,
@@ -121,6 +140,13 @@ module dma_axil_regs #(
     localparam logic [7:0] REG_COMP_BYTES = 8'h64;
     localparam logic [7:0] REG_COMP_POP = 8'h68;
     localparam logic [7:0] REG_COMP_TOTAL = 8'h6c;
+    localparam logic [7:0] REG_ACCESS_CTRL = 8'h70;
+    localparam logic [7:0] REG_ACCESS_STATUS = 8'h74;
+    localparam logic [7:0] REG_ACCESS_CMD = 8'h78;
+    localparam logic [7:0] REG_ACCESS_SRC = 8'h7c;
+    localparam logic [7:0] REG_ACCESS_DST = 8'h80;
+    localparam logic [7:0] REG_ACCESS_LEN = 8'h84;
+    localparam logic [7:0] REG_ACCESS_INFO = 8'h88;
 
     logic [AXIL_ADDR_WIDTH-1:0] awaddr_q;
     logic [31:0] wdata_q;
@@ -134,6 +160,7 @@ module dma_axil_regs #(
     logic fault_sticky_q;
     logic [7:0] fault_code_sticky_q;
     logic queue_overflow_sticky_q;
+    logic access_manual_enable_q;
 
     logic [31:0] src_reg_q;
     logic [31:0] dst_reg_q;
@@ -196,7 +223,9 @@ module dma_axil_regs #(
         pt_read_o = pt_flags_reg_q[1];
         pt_write_perm_o = pt_flags_reg_q[2];
 
-        irq_o = irq_enable_q && irq_pending_q;
+        access_manual_enable_o = access_manual_enable_q;
+        irq_o = irq_enable_q
+              && (irq_pending_q || access_request_pending_i);
     end
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -217,12 +246,16 @@ module dma_axil_regs #(
             desc_resume_o <= 1'b0;
             desc_pause_o <= 1'b0;
             completion_pop_o <= 1'b0;
+            access_grant_o <= 1'b0;
+            access_deny_o <= 1'b0;
+            access_clear_denied_o <= 1'b0;
             irq_enable_q <= 1'b0;
             irq_pending_q <= 1'b0;
             done_sticky_q <= 1'b0;
             fault_sticky_q <= 1'b0;
             fault_code_sticky_q <= '0;
             queue_overflow_sticky_q <= 1'b0;
+            access_manual_enable_q <= 1'b0;
             src_reg_q <= '0;
             dst_reg_q <= '0;
             length_reg_q <= '0;
@@ -246,6 +279,9 @@ module dma_axil_regs #(
             desc_resume_o <= 1'b0;
             desc_pause_o <= 1'b0;
             completion_pop_o <= 1'b0;
+            access_grant_o <= 1'b0;
+            access_deny_o <= 1'b0;
+            access_clear_denied_o <= 1'b0;
 
             if (dma_done_i) begin
                 done_sticky_q <= 1'b1;
@@ -349,6 +385,20 @@ module dma_axil_regs #(
                         if (wstrb_q[0] && wdata_q[0])
                             completion_pop_o <= 1'b1;
                     end
+                    REG_ACCESS_CTRL: begin
+                        if (wstrb_q[0])
+                            access_manual_enable_q <= wdata_q[0];
+                    end
+                    REG_ACCESS_CMD: begin
+                        if (wstrb_q[0]) begin
+                            if (wdata_q[0])
+                                access_grant_o <= 1'b1;
+                            if (wdata_q[1])
+                                access_deny_o <= 1'b1;
+                            if (wdata_q[2])
+                                access_clear_denied_o <= 1'b1;
+                        end
+                    end
                     default: begin end
                 endcase
                 aw_pending_q <= 1'b0;
@@ -407,6 +457,28 @@ module dma_axil_regs #(
                                          completion_bytes_i};
                     REG_COMP_POP: s_axil_rdata <= 32'd0;
                     REG_COMP_TOTAL: s_axil_rdata <= completion_total_i;
+                    REG_ACCESS_CTRL:
+                        s_axil_rdata <= {31'd0, access_manual_enable_q};
+                    REG_ACCESS_STATUS:
+                        s_axil_rdata <= {16'd0, access_request_id_i,
+                                         access_request_mode_i,
+                                         access_request_type_i,
+                                         access_request_queued_i,
+                                         access_denied_sticky_i,
+                                         access_grant_active_i,
+                                         access_request_pending_i};
+                    REG_ACCESS_CMD: s_axil_rdata <= 32'd0;
+                    REG_ACCESS_SRC:
+                        s_axil_rdata <= {{(32-DMA_ADDR_WIDTH){1'b0}},
+                                         access_request_src_i};
+                    REG_ACCESS_DST:
+                        s_axil_rdata <= {{(32-DMA_ADDR_WIDTH){1'b0}},
+                                         access_request_dst_i};
+                    REG_ACCESS_LEN:
+                        s_axil_rdata <= {{(32-LEN_WIDTH){1'b0}},
+                                         access_request_len_i};
+                    REG_ACCESS_INFO:
+                        s_axil_rdata <= {24'd0, access_request_burst_i};
                     default: s_axil_rdata <= 32'd0;
                 endcase
                 s_axil_rvalid <= 1'b1;
