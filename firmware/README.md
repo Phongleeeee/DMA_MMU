@@ -1,6 +1,12 @@
 # PicoRV32 firmware
 
-`src/soc_demo.S` is the RISC-V RV32I program executed by PicoRV32.  It uses
+For a beginner-friendly explanation of the firmware, Markdown documentation,
+toolchain and automated Makefile flow, read [`FIRMWARE.md`](FIRMWARE.md).
+
+`src/soc_demo.cpp` is the freestanding C++17/RV32I program executed by
+PicoRV32. It uses no operating system or C++ runtime library. A two-instruction
+inline-Assembly reset stub only establishes the stack; all MMU programming,
+DMA commands, policies, comparisons, and PASS/FAIL tests are C++ code. It uses
 AXI4-Lite register writes to program the DMA/IOMMU IP and executes the complete
 three-directions by three-modes matrix:
 
@@ -47,6 +53,9 @@ firmware with the external self-checker.  They are phase/result handshakes,
 not replacement data: `tb_dma_mmu_picorv32_soc.sv` still drives real 8N1 RX
 frames and observes the real UART TX byte path.
 
-Run `build_firmware.cmd` to invoke the RISC-V compiler bundled with Vitis 2025.1
-and regenerate `build/soc_demo.elf`, `build/soc_demo.bin`, and
-`build/soc_demo.hex`.  Vivado loads the HEX file into the AXI RAM model.
+Run `build_firmware.cmd`; it invokes Vitis GNU Make, which reads `Makefile` and
+uses `riscv32-xilinx-elf-g++`. The build explicitly targets `-march=rv32i` and
+`-mabi=ilp32`, then regenerates `build/soc_demo.elf`, `build/soc_demo.bin`, and
+`build/soc_demo.hex`. Target `verify` checks that the ELF is 32-bit RISC-V and
+RV32I before the HEX image is used. Vivado `$readmemh` loads that HEX file into
+the 64-KiB AXI RAM, and PicoRV32 fetches and executes it from address zero.

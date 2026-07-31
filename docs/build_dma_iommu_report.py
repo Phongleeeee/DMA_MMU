@@ -745,17 +745,17 @@ def build_report() -> Path:
 
     doc.add_heading("5.2. Firmware demo", level=2)
     add_body(doc,
-             "soc_demo.S là mã Assembly nguồn. Nó gửi ký tự S, ghi bốn word 0x11111111…0x44444444 vào RAM tại 0x4000, tạo hai ánh xạ identity VPN 4→PPN 4 và VPN 5→PPN 5 với quyền R/W, cấu hình lệnh M2M 16 byte từ 0x4000 sang 0x5000, chờ DONE, so sánh bốn word đích và gửi P nếu đúng hoặc F nếu sai. soc_demo.hex là mã máy được nạp vào RAM bằng $readmemh; soc_map.h là bản đồ địa chỉ dành cho firmware C/C++ tương lai.")
+             "soc_demo.cpp là firmware C++17 bare-metal nguồn. Chương trình cấu hình CPU MMU và DMA IOMMU, tạo dữ liệu thật trong RAM, chạy đủ chín tổ hợp ba hướng × ba chế độ, kiểm tra FIFO tám descriptor và yêu cầu DMA tự động từ UART. Firmware chỉ gửi P sau khi dữ liệu, trạng thái và lỗi đều được kiểm tra; F biểu thị lỗi. soc_demo.hex là mã máy RV32I được nạp vào RAM bằng $readmemh; soc_map.h là bản đồ địa chỉ thanh ghi được mã C++ sử dụng trực tiếp.")
     add_code_block(doc, [
         "UART 'S' -> program PT[4], PT[5] -> initialize RAM",
         "SRC=0x4000, DST=0x5000, LENGTH=16, CONFIG=0x00000400",
         "START=1 -> poll STATUS.done -> compare 4 words -> UART 'P'/'F'",
     ])
     add_body(doc,
-             "Quy trình tạo ảnh chương trình không phải là đổi đuôi tệp. Vitis 2025.1 cung cấp bộ công cụ GNU RISC-V riscv-none-elf. Trình assembler/compiler và linker chuyển soc_demo.S thành tệp thực thi soc_demo.elf; riscv-none-elf-objcopy trích vùng mã thành soc_demo.bin; cuối cùng firmware/tools/makehex.py đóng gói từng nhóm 4 byte theo thứ tự little-endian thành các word hexadecimal trong soc_demo.hex. Khi bắt đầu mô phỏng hoặc cấu hình FPGA, axi_ram.v dùng $readmemh để nạp các word này vào RAM từ địa chỉ reset 0x0000_0000, nhờ đó PicoRV32 có lệnh thật để fetch và thực thi.")
+             "Quy trình tạo ảnh chương trình không phải là đổi đuôi tệp. Vitis 2025.1 cung cấp GNU RISC-V riscv32-xilinx-elf. Trình g++ và linker chuyển soc_demo.cpp thành tệp thực thi ELF32 soc_demo.elf với ISA RV32I/ABI ILP32; objcopy trích vùng mã thành soc_demo.bin; cuối cùng firmware/tools/makehex.py đóng gói từng nhóm 4 byte little-endian thành các word hexadecimal trong soc_demo.hex. Khi mô phỏng hoặc cấu hình FPGA, axi_ram.v dùng $readmemh nạp ảnh này từ địa chỉ reset 0x0000_0000 để PicoRV32 fetch và thực thi.")
     add_table(doc, ["Bước", "Công cụ", "Đầu ra và ý nghĩa"], [
-        ("1", "riscv-none-elf-gcc/as + ld", "soc_demo.S → soc_demo.elf; dịch lệnh Assembly RV32I và liên kết địa chỉ"),
-        ("2", "riscv-none-elf-objcopy", "soc_demo.elf → soc_demo.bin; lấy ảnh nhị phân cần nạp vào bộ nhớ"),
+        ("1", "riscv32-xilinx-elf-g++ + ld", "soc_demo.cpp → soc_demo.elf; biên dịch C++ bare-metal thành ELF32 RV32I và liên kết địa chỉ"),
+        ("2", "riscv32-xilinx-elf-objcopy", "soc_demo.elf → soc_demo.bin; lấy ảnh nhị phân cần nạp vào bộ nhớ"),
         ("3", "firmware/tools/makehex.py", "soc_demo.bin → soc_demo.hex; biểu diễn mỗi word 32 bit bằng văn bản hex"),
         ("4", "$readmemh trong AXI RAM", "Nạp soc_demo.hex vào RAM để PicoRV32 fetch và chạy"),
     ], [900, 2700, 5760], font_size=8.8, center_cols={0})
@@ -806,9 +806,9 @@ def build_report() -> Path:
 
     doc.add_heading("6.3. Firmware, testbench, constraint và script", level=2)
     add_table(doc, ["Tệp", "Mục đích"], [
-        ("firmware/src/soc_demo.S", "Assembly nguồn chạy thật trên CPU; tạo input, cấu hình và kiểm tra M2M."),
+        ("firmware/src/soc_demo.cpp", "C++ bare-metal chạy thật trên PicoRV32; cấu hình MMU/DMA, tạo và kiểm tra dữ liệu D01-D09, Q01, P01."),
         ("firmware/build/soc_demo.hex", "Mã máy khởi tạo RAM; là đầu vào chương trình của PicoRV32."),
-        ("firmware/include/soc_map.h", "Macro địa chỉ/thanh ghi cho firmware C/C++; không tự chạy trong demo Assembly."),
+        ("firmware/include/soc_map.h", "Macro địa chỉ và bit thanh ghi được firmware C++ dùng để truy cập CPU MMU, DMA/IOMMU và UART."),
         ("testbench/tb_dma_mmu_axi_top.sv", "Self-check đầy đủ 3 hướng, 3 mode, IOMMU fault, data I/O và throughput."),
         ("testbench/tb_dma_mmu_picorv32_soc.sv", "Chạy firmware PicoRV32, theo dõi UART và kiểm tra dữ liệu M2M."),
         ("testbench/tb_dma_iommu_picorv32_unified.sv", "Top simulation thống nhất; chờ hai testbench con cùng PASS."),

@@ -46,8 +46,11 @@ silently shared or bypassed for the other master.  See `docs/CPU_SIDE_MMU.md`.
 
 ## Rebuild firmware
 
-Run `firmware/build_firmware.cmd`.  It uses the RISC-V compiler bundled with
-Vitis 2025.1 and only replaces the HEX image after every build step succeeds.
+Run `firmware/build_firmware.cmd`. It uses Vitis 2025.1's dedicated
+`riscv32-xilinx-elf-g++` compiler with `-march=rv32i -mabi=ilp32`, verifies an
+ELF32/RISC-V output, and only replaces the HEX image after every build step
+succeeds. The functional firmware is freestanding C++ in
+`firmware/src/soc_demo.cpp`.
 The firmware programs the IOMMU page table and runs all nine combinations of
 the three directions (memory-to-memory, UART-to-memory, memory-to-UART) and the
 three modes (Burst, Cycle-Stealing, Transparent).  Every combination uses an
