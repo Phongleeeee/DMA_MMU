@@ -1,12 +1,13 @@
 `timescale 1ns / 1ps
 
-// CPU-authorized launch controller for DMA commands.
+// Hybrid DMA launch authorization controller.
 //
-// In compatibility mode (manual_enable_i == 0), a command is forwarded to
-// the scheduler without adding a clock cycle.  In manual mode the complete
-// command is captured, an IRQ-visible request is raised, and no DMA engine is
-// started until software writes GRANT.  DENY rejects the command before any
-// IOMMU, AXI4, or AXI-Stream transaction can be generated.
+// CPU START and descriptor-PUSH commands are already authorized by the CPU,
+// so they are forwarded without an extra request/grant round trip.  Only an
+// autonomous peripheral-originated command sets launch_requires_grant_i.  If
+// peripheral authorization is enabled, that command is captured, raises an
+// IRQ-visible request, and cannot reach the IOMMU/data plane until software
+// writes GRANT.  DENY blocks it before any AXI4 or AXI-Stream transaction.
 module dma_access_controller #(
     parameter int ADDR_WIDTH = 16,
     parameter int LEN_WIDTH = 20
@@ -20,6 +21,7 @@ module dma_access_controller #(
     input  logic                    clear_denied_i,
 
     input  logic                    launch_valid_i,
+    input  logic                    launch_requires_grant_i,
     input  logic [ADDR_WIDTH-1:0]   launch_src_i,
     input  logic [ADDR_WIDTH-1:0]   launch_dst_i,
     input  logic [LEN_WIDTH-1:0]    launch_len_i,
@@ -51,19 +53,23 @@ module dma_access_controller #(
     output logic [1:0]              request_mode_o,
     output logic [7:0]              request_burst_o,
     output logic                    request_queued_o,
+    output logic                    request_peripheral_o,
     output logic [7:0]              request_id_o
 );
 
     logic launch_after_grant_q;
 
-    // Compatibility mode remains zero-latency.  A command that was already
-    // waiting when manual mode is disabled is released with the registered
-    // one-cycle pulse.
+    // CPU-originated launches and autonomous launches with authorization
+    // disabled remain zero-extra-cycle.  A captured peripheral request is
+    // released by the registered GRANT pulse.
     always_comb begin
         scheduler_start_o = launch_after_grant_q
-                          || (!manual_enable_i && launch_valid_i);
+                          || (launch_valid_i
+                              && (!launch_requires_grant_i
+                                  || !manual_enable_i));
 
-        if (!manual_enable_i && launch_valid_i) begin
+        if (launch_valid_i
+            && (!launch_requires_grant_i || !manual_enable_i)) begin
             scheduler_src_o = launch_src_i;
             scheduler_dst_o = launch_dst_i;
             scheduler_len_o = launch_len_i;
@@ -94,6 +100,7 @@ module dma_access_controller #(
             request_mode_o <= '0;
             request_burst_o <= '0;
             request_queued_o <= 1'b0;
+            request_peripheral_o <= 1'b0;
             request_id_o <= '0;
         end else begin
             launch_after_grant_q <= 1'b0;
@@ -115,9 +122,10 @@ module dma_access_controller #(
                 request_mode_o <= launch_mode_i;
                 request_burst_o <= launch_burst_i;
                 request_queued_o <= launch_queued_i;
+                request_peripheral_o <= launch_requires_grant_i;
                 request_id_o <= launch_id_i;
 
-                if (manual_enable_i)
+                if (manual_enable_i && launch_requires_grant_i)
                     request_pending_o <= 1'b1;
                 else
                     grant_active_o <= 1'b1;

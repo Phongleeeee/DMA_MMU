@@ -99,6 +99,12 @@ module uart_axil_axis #(
     logic [31:0] rx_axis_data_q;
     logic [3:0] rx_axis_keep_q;
     logic rx_axis_valid_q, rx_axis_last_q;
+    // A second completed RX word is retained while the first word waits for
+    // DMA authorization.  Without this skid entry a physical UART cannot be
+    // backpressured and bytes arriving during the CPU grant latency overrun.
+    logic [31:0] rx_pending_data_q;
+    logic [3:0] rx_pending_keep_q;
+    logic rx_pending_valid_q, rx_pending_last_q;
 
     function automatic [31:0] merge_wstrb(
         input [31:0] old_value,
@@ -134,7 +140,10 @@ module uart_axil_axis #(
         m_axis_rx_tkeep = rx_axis_keep_q;
         m_axis_rx_tvalid = rx_axis_valid_q;
         m_axis_rx_tlast = rx_axis_last_q;
-        uart_rx_ready = dma_rx_enable_q ? !rx_axis_valid_q : cpu_rx_pop_q;
+        // Continue packing one additional word while the AXI-Stream output is
+        // stalled.  Backpressure reaches the serial engine only when both
+        // completed-word slots are occupied.
+        uart_rx_ready = dma_rx_enable_q ? !rx_pending_valid_q : cpu_rx_pop_q;
 
         tx_byte_o = uart_tx_data;
         tx_byte_valid_o = uart_tx_valid && uart_tx_ready;
@@ -289,19 +298,41 @@ module uart_axil_axis #(
             rx_axis_keep_q <= '0;
             rx_axis_valid_q <= 1'b0;
             rx_axis_last_q <= 1'b0;
+            rx_pending_data_q <= '0;
+            rx_pending_keep_q <= '0;
+            rx_pending_valid_q <= 1'b0;
+            rx_pending_last_q <= 1'b0;
         end else begin
             if (rx_axis_valid_q && m_axis_rx_tready) begin
-                rx_axis_valid_q <= 1'b0;
-                rx_axis_last_q <= 1'b0;
+                if (rx_pending_valid_q) begin
+                    rx_axis_data_q <= rx_pending_data_q;
+                    rx_axis_keep_q <= rx_pending_keep_q;
+                    rx_axis_valid_q <= 1'b1;
+                    rx_axis_last_q <= rx_pending_last_q;
+                    rx_pending_valid_q <= 1'b0;
+                    rx_pending_last_q <= 1'b0;
+                end else begin
+                    rx_axis_valid_q <= 1'b0;
+                    rx_axis_last_q <= 1'b0;
+                end
             end
 
             if (dma_rx_enable_q && uart_rx_valid && uart_rx_ready) begin
                 rx_pack_data_q[rx_pack_count_q*8 +: 8] <= uart_rx_data;
                 if (rx_pack_count_q == 3) begin
-                    rx_axis_data_q <= {uart_rx_data, rx_pack_data_q[23:0]};
-                    rx_axis_keep_q <= 4'b1111;
-                    rx_axis_valid_q <= 1'b1;
-                    rx_axis_last_q <= 1'b0;
+                    if (rx_axis_valid_q && !m_axis_rx_tready) begin
+                        rx_pending_data_q <= {uart_rx_data,
+                                              rx_pack_data_q[23:0]};
+                        rx_pending_keep_q <= 4'b1111;
+                        rx_pending_valid_q <= 1'b1;
+                        rx_pending_last_q <= 1'b0;
+                    end else begin
+                        rx_axis_data_q <= {uart_rx_data,
+                                           rx_pack_data_q[23:0]};
+                        rx_axis_keep_q <= 4'b1111;
+                        rx_axis_valid_q <= 1'b1;
+                        rx_axis_last_q <= 1'b0;
+                    end
                     rx_pack_count_q <= 0;
                 end else begin
                     rx_pack_count_q <= rx_pack_count_q + 1'b1;
@@ -309,11 +340,20 @@ module uart_axil_axis #(
             end
 
             if (rx_flush_pulse_q && rx_pack_count_q != 0
-                && !rx_axis_valid_q) begin
-                rx_axis_data_q <= rx_pack_data_q;
-                rx_axis_keep_q <= (4'b0001 << rx_pack_count_q) - 1'b1;
-                rx_axis_valid_q <= 1'b1;
-                rx_axis_last_q <= 1'b1;
+                && !rx_pending_valid_q) begin
+                if (rx_axis_valid_q && !m_axis_rx_tready) begin
+                    rx_pending_data_q <= rx_pack_data_q;
+                    rx_pending_keep_q <=
+                        (4'b0001 << rx_pack_count_q) - 1'b1;
+                    rx_pending_valid_q <= 1'b1;
+                    rx_pending_last_q <= 1'b1;
+                end else begin
+                    rx_axis_data_q <= rx_pack_data_q;
+                    rx_axis_keep_q <=
+                        (4'b0001 << rx_pack_count_q) - 1'b1;
+                    rx_axis_valid_q <= 1'b1;
+                    rx_axis_last_q <= 1'b1;
+                end
                 rx_pack_count_q <= 0;
             end
         end

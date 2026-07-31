@@ -24,6 +24,8 @@
  *   X/Y/Z       UART output payload for D07/D08/D09 follows
  *   7..9        D07..D09 completed without a DMA/IOMMU fault
  *   Q           CPU filled and executed the eight-entry descriptor FIFO
+ *   R           request autonomous UART input (no CPU DMA START)
+ *   V           autonomous peripheral request was CPU-granted and verified
  *   P           all nine firmware-driven tests passed
  *   F           firmware detected a fault or a data mismatch
  */
@@ -192,12 +194,10 @@ cpu_mmu_identity_loop:
     addi  x2, x0, 3
     sw    x2, 0x2c(x3)
 
-    /* Enable CPU-authorized DMA access.  From this point each legacy or
-     * queued descriptor is held before the IOMMU/data engines.  Firmware
-     * must inspect the captured request and explicitly GRANT or DENY it.
+    /* CPU START/PUSH is itself the authorization for CPU-originated work.
+     * Autonomous peripheral requests remain disabled until test P01 below.
      */
-    addi  x2, x0, 1
-    sw    x2, 0x70(x3)         /* ACCESS_CTRL.manual_enable = 1. */
+    sw    x0, 0x70(x3)
 
     /* ============================================================== */
     /* D01: memory -> memory, Burst.                                  */
@@ -212,7 +212,6 @@ cpu_mmu_identity_loop:
     sw    x2, 0x14(x3)         /* burst_words=4, mode=0, type=0. */
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     jal   x31, poll_dma
 
     lw    x6, 0x00(x5)
@@ -245,7 +244,6 @@ cpu_mmu_identity_loop:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     jal   x31, poll_dma
 
     lw    x6, 0x20(x5)
@@ -272,7 +270,6 @@ cpu_mmu_identity_loop:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     jal   x31, poll_dma
 
     lw    x6, 0x40(x5)
@@ -297,7 +294,6 @@ cpu_mmu_identity_loop:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     addi  x2, x0, 'A'          /* Request physical UART bytes A0..A7. */
     sw    x2, 4(x1)
     jal   x31, poll_dma
@@ -325,7 +321,6 @@ cpu_mmu_identity_loop:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     addi  x2, x0, 'B'          /* Request physical UART bytes B0..B7. */
     sw    x2, 4(x1)
     jal   x31, poll_dma
@@ -353,7 +348,6 @@ cpu_mmu_identity_loop:
     sw    x2, 0x14(x3)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     addi  x2, x0, 'C'          /* Request physical UART bytes C0..C7. */
     sw    x2, 4(x1)
     jal   x31, poll_dma
@@ -382,7 +376,6 @@ cpu_mmu_identity_loop:
     sw    x2, 4(x1)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     jal   x31, poll_dma
     jal   x31, wait_uart_drain
     addi  x2, x0, '7'
@@ -404,7 +397,6 @@ cpu_mmu_identity_loop:
     sw    x2, 4(x1)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     jal   x31, poll_dma
     jal   x31, wait_uart_drain
     addi  x2, x0, '8'
@@ -426,7 +418,6 @@ cpu_mmu_identity_loop:
     sw    x2, 4(x1)
     addi  x2, x0, 1
     sw    x2, 0x00(x3)
-    jal   x31, authorize_dma
     jal   x31, poll_dma
     jal   x31, wait_uart_drain
     addi  x2, x0, '9'
@@ -480,13 +471,6 @@ queue_submit_loop:
     sw    x2, 0x58(x3)         /* DESC_COMMAND.RESUME. */
 
 queue_wait_complete:
-    /* Authorize each queued descriptor independently.  This proves that
-     * filling the eight-entry FIFO does not bypass CPU access policy. */
-    lw    x6, 0x74(x3)
-    andi  x7, x6, 1            /* ACCESS_STATUS.pending */
-    beq   x7, x0, queue_check_complete
-    jal   x31, authorize_dma
-queue_check_complete:
     lw    x6, 0x5c(x3)
     srli  x7, x6, 16
     andi  x7, x7, 0xf
@@ -531,6 +515,37 @@ queue_verify_completion:
     addi  x2, x0, 'Q'
     sw    x2, 4(x1)
 
+    /* ============================================================== */
+    /* P01: UART autonomously requests DMA without CPU writing START.  */
+    /* ============================================================== */
+    sw    x0, 0x60(x8)
+    sw    x0, 0x64(x8)
+    addi  x2, x0, 6
+    sw    x2, 0x00(x3)         /* Clear status and enable DMA IRQ. */
+    sw    x0, 0x08(x3)         /* Source unused for S2M. */
+    addi  x11, x8, 0x60
+    sw    x11, 0x0c(x3)
+    addi  x2, x0, 8
+    sw    x2, 0x10(x3)
+    li    x2, 0x201            /* S2M, Burst, two words. */
+    sw    x2, 0x14(x3)
+    addi  x2, x0, 3
+    sw    x2, 0x70(x3)         /* bit0=Grant/Deny, bit1=auto trigger. */
+    addi  x2, x0, 'R'
+    sw    x2, 4(x1)            /* Testbench sends UART bytes E0..E7. */
+    jal   x31, authorize_dma    /* Grant only the real peripheral request. */
+    jal   x31, poll_dma
+    sw    x0, 0x70(x3)         /* Disable auto trigger after this frame. */
+
+    lw    x6, 0x60(x8)
+    li    x7, 0xE3E2E1E0
+    bne   x6, x7, fail
+    lw    x6, 0x64(x8)
+    li    x7, 0xE7E6E5E4
+    bne   x6, x7, fail
+    addi  x2, x0, 'V'
+    sw    x2, 4(x1)
+
 pass:
     addi  x2, x0, 'P'
     sw    x2, 4(x1)
@@ -539,7 +554,7 @@ pass_loop:
 
 /* CPU-side access policy for a pending DMA request.
  *
- * The request is captured by dma_access_controller before IOMMU lookup,
+ * Only a peripheral-originated request is captured before IOMMU lookup,
  * AXI4, RAM, or UART activity.  The demo policy grants only the memory map
  * programmed above:
  *   type 0 M2M: source page 4, destination page 5
@@ -554,6 +569,10 @@ authorize_wait_request:
     lw    x6, 0x74(x3)         /* ACCESS_STATUS */
     andi  x7, x6, 1
     beq   x7, x0, authorize_wait_request
+
+    srli  x7, x6, 16           /* Must be an autonomous peripheral request. */
+    andi  x7, x7, 1
+    beq   x7, x0, authorize_reject
 
     lw    x7, 0x84(x3)         /* ACCESS_LEN */
     beq   x7, x0, authorize_reject

@@ -81,7 +81,7 @@
   <rect x="905" y="347" width="190" height="100" class="box control"/>
   <text x="1000" y="378" text-anchor="middle" class="head">DMA Access Controller</text>
   <text x="1000" y="407" text-anchor="middle" class="label">Request / Grant / Deny</text>
-  <text x="1000" y="432" text-anchor="middle" class="small">CPU authorization</text>
+  <text x="1000" y="432" text-anchor="middle" class="small">Autonomous peripheral only</text>
 
   <rect x="1130" y="205" width="210" height="145" class="box translation"/>
   <text x="1235" y="238" text-anchor="middle" class="head">DMA Scheduler / FSM</text>
@@ -182,11 +182,11 @@
   <path d="M400 145 V100 H122 V180" class="dash"/>
   <text x="280" y="91" class="small">CPU MMU fault IRQ</text>
   <path d="M1000 150 V72 H90 V180" class="dash"/>
-  <text x="520" y="68" class="small">DMA IRQ / access request</text>
+  <text x="520" y="68" class="small">DMA DONE/FAULT IRQ or autonomous access request</text>
   <path d="M1610 445 V735 H70 V325" class="dash"/>
   <text x="325" y="728" class="small">UART IRQ</text>
   <path d="M210 300 H245 V395 H905" class="dash"/>
-  <text x="550" y="385" class="small">CPU Grant / Deny command through DMA control registers</text>
+  <text x="550" y="385" class="small">CPU Grant / Deny for autonomous UART request through DMA registers</text>
 
   <!-- Legend -->
   <rect x="170" y="1060" width="1560" height="45" fill="#fafafa" stroke="#a8b0bb" rx="7"/>

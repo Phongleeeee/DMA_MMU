@@ -65,12 +65,11 @@ without CPU polling between jobs.  Descriptor order, copied data, completion
 IDs, byte counts, full/overflow handling, per-descriptor IRQ, and stop-on-IOMMU
 fault are self-checked.  See `docs/DESCRIPTOR_QUEUE_SCATTER_GATHER.md`.
 
-The integrated SoC also enables CPU-authorized DMA access.  Every legacy
-command and every queued descriptor is captured before IOMMU lookup, AXI4, or
-AXI-Stream activity.  PicoRV32 reads the captured source, destination, length,
-direction, mode, and descriptor ID, then writes GRANT or DENY.  The firmware
-policy permits only the programmed RAM/UART regions; the IOMMU performs the
-second-stage page, range, and permission checks after a grant.  See
+The integrated SoC uses hybrid DMA authorization.  CPU `START` and descriptor
+`PUSH` already express software approval and run immediately.  An autonomous
+UART RX request is captured before IOMMU/AXI activity, raises IRQ, and waits
+for PicoRV32 to write GRANT or DENY.  After a grant, the IOMMU independently
+translates the IOVA and checks page range and permissions.  See
 `docs/DMA_CPU_ACCESS_CONTROL.md`.
 
 ## Recreate the Vivado project
@@ -99,7 +98,8 @@ length/alignment, busy-command, and mid-transfer reset conditions.
 - `reports/unified_verification.log`: one-run result for CPU MMU, PicoRV32 SoC,
   DMA/IOMMU, AXI and UART.
 - `docs/DESCRIPTOR_QUEUE_SCATTER_GATHER.md`: queue register map and operation.
-- `docs/DMA_CPU_ACCESS_CONTROL.md`: CPU request/grant/deny access protocol.
+- `docs/DMA_CPU_ACCESS_CONTROL.md`: hybrid authorization: CPU `START/PUSH`
+  runs directly, while autonomous UART requests use IRQ plus CPU GRANT/DENY.
 - `docs/CPU_SIDE_MMU.md`: CPU virtual-memory translation, TLB, permissions,
   register map, and its separation from the DMA-side IOMMU.
 - `scripts/run_axi_edge_regression.tcl`: reproducible isolated XSim regression.

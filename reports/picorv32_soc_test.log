@@ -2,185 +2,167 @@
 [1210000] FIRMWARE START: PicoRV32 is executing the D01-D09 matrix
 [9512000] UART TX observed byte: 0x4d
 [9512000] PASS CPU MMU: VA 0x00008000 -> PA 0x00003000, RAM=0xc0dec0de, TLB hits=14 misses=2
-[23388000] ACCESS REQUEST[1]: id=0x00 queued=0 type=0 mode=0 src=0x4000 dst=0x5000 length=16
-[26255000] CPU GRANT[1]: request accepted; DMA may now reach IOMMU/AXI/UART
-[29576000] UART TX observed byte: 0x31
-[29576000]   D01 CONTROL: scheduler latched direction=0 mode=0
-[29576000]   D01 WORD[0]: RAM input[0x4000]=0x11111111 -> RAM output[0x5000]=0x11111111
-[29576000]   D01 WORD[1]: RAM input[0x4004]=0x22222222 -> RAM output[0x5004]=0x22222222
-[29576000]   D01 WORD[2]: RAM input[0x4008]=0x33333333 -> RAM output[0x5008]=0x33333333
-[29576000]   D01 WORD[3]: RAM input[0x400c]=0x44444444 -> RAM output[0x500c]=0x44444444
-[29576000] PASS D01: Memory -> Memory /             BURST; actual RAM data matches
-[31183000] ACCESS REQUEST[2]: id=0x00 queued=0 type=0 mode=1 src=0x4020 dst=0x5020 length=8
-[34050000] CPU GRANT[2]: request accepted; DMA may now reach IOMMU/AXI/UART
-[36991000] UART TX observed byte: 0x32
-[36991000]   D02 CONTROL: scheduler latched direction=0 mode=1
-[36991000]   D02 WORD[0]: RAM input[0x4020]=0x12121212 -> RAM output[0x5020]=0x12121212
-[36991000]   D02 WORD[1]: RAM input[0x4024]=0x23232323 -> RAM output[0x5024]=0x23232323
-[36991000] PASS D02: Memory -> Memory /    CYCLE-STEALING; actual RAM data matches
-[38598000] ACCESS REQUEST[3]: id=0x00 queued=0 type=0 mode=2 src=0x4040 dst=0x5040 length=8
-[41465000] CPU GRANT[3]: request accepted; DMA may now reach IOMMU/AXI/UART
-[44406000] UART TX observed byte: 0x33
-[44406000]   D03 CONTROL: scheduler latched direction=0 mode=2
-[44406000]   D03 WORD[0]: RAM input[0x4040]=0x34343434 -> RAM output[0x5040]=0x34343434
-[44406000]   D03 WORD[1]: RAM input[0x4044]=0x45454545 -> RAM output[0x5044]=0x45454545
-[44406000] PASS D03: Memory -> Memory /       TRANSPARENT; actual RAM data matches
-[45799000] ACCESS REQUEST[4]: id=0x00 queued=0 type=1 mode=0 src=0x0000 dst=0x6000 length=8
-[48413000] CPU GRANT[4]: request accepted; DMA may now reach IOMMU/AXI/UART
-[48813000] UART TX observed byte: 0x41
-[48813000] D04 ACTIVE: Peripheral -> Memory / Burst
-[48813000] D04 INPUT: sending eight physical 8N1 UART bytes 0xa0..0xa7
-[49217000]   D04 UART RX input byte[0]=0xa0
-[49623000]   D04 UART RX input byte[1]=0xa1
-[50030000]   D04 UART RX input byte[2]=0xa2
-[50437000]   D04 UART RX input byte[3]=0xa3
-[50844000]   D04 UART RX input byte[4]=0xa4
-[51250000]   D04 UART RX input byte[5]=0xa5
-[51657000]   D04 UART RX input byte[6]=0xa6
-[52064000]   D04 UART RX input byte[7]=0xa7
-[52064000] D04 INPUT COMPLETE: all eight UART frames reached uart_rx_i
-[54314000] UART TX observed byte: 0x34
-[54314000]   D04 CONTROL: scheduler latched direction=1 mode=0
-[54314000]   D04 WORD[0]: UART input bytes -> RAM output[0x6000]=0xa3a2a1a0 (expected 0xa3a2a1a0)
-[54314000]   D04 WORD[1]: UART input bytes -> RAM output[0x6004]=0xa7a6a5a4 (expected 0xa7a6a5a4)
-[54314000] PASS D04: Peripheral -> Memory /             BURST; physical UART input matches RAM
-[55814000] ACCESS REQUEST[5]: id=0x00 queued=0 type=1 mode=1 src=0x0000 dst=0x6020 length=8
-[58428000] CPU GRANT[5]: request accepted; DMA may now reach IOMMU/AXI/UART
-[58828000] UART TX observed byte: 0x42
-[58828000] D05 ACTIVE: Peripheral -> Memory / Cycle-Stealing
-[58828000] D05 INPUT: sending eight physical 8N1 UART bytes 0xb0..0xb7
-[59232000]   D05 UART RX input byte[0]=0xb0
-[59639000]   D05 UART RX input byte[1]=0xb1
-[60045000]   D05 UART RX input byte[2]=0xb2
-[60452000]   D05 UART RX input byte[3]=0xb3
-[60859000]   D05 UART RX input byte[4]=0xb4
-[61266000]   D05 UART RX input byte[5]=0xb5
-[61672000]   D05 UART RX input byte[6]=0xb6
-[62079000]   D05 UART RX input byte[7]=0xb7
-[62079000] D05 INPUT COMPLETE: all eight UART frames reached uart_rx_i
-[64330000] UART TX observed byte: 0x35
-[64330000]   D05 CONTROL: scheduler latched direction=1 mode=1
-[64330000]   D05 WORD[0]: UART input bytes -> RAM output[0x6020]=0xb3b2b1b0 (expected 0xb3b2b1b0)
-[64330000]   D05 WORD[1]: UART input bytes -> RAM output[0x6024]=0xb7b6b5b4 (expected 0xb7b6b5b4)
-[64330000] PASS D05: Peripheral -> Memory /    CYCLE-STEALING; physical UART input matches RAM
-[65830000] ACCESS REQUEST[6]: id=0x00 queued=0 type=1 mode=2 src=0x0000 dst=0x6040 length=8
-[68444000] CPU GRANT[6]: request accepted; DMA may now reach IOMMU/AXI/UART
-[68844000] UART TX observed byte: 0x43
-[68844000] D06 ACTIVE: Peripheral -> Memory / Transparent
-[68844000] D06 INPUT: sending eight physical 8N1 UART bytes 0xc0..0xc7
-[69247000]   D06 UART RX input byte[0]=0xc0
-[69654000]   D06 UART RX input byte[1]=0xc1
-[70061000]   D06 UART RX input byte[2]=0xc2
-[70467000]   D06 UART RX input byte[3]=0xc3
-[70874000]   D06 UART RX input byte[4]=0xc4
-[71281000]   D06 UART RX input byte[5]=0xc5
-[71688000]   D06 UART RX input byte[6]=0xc6
-[72094000]   D06 UART RX input byte[7]=0xc7
-[72094000] D06 INPUT COMPLETE: all eight UART frames reached uart_rx_i
-[74345000] UART TX observed byte: 0x36
-[74345000]   D06 CONTROL: scheduler latched direction=1 mode=2
-[74345000]   D06 WORD[0]: UART input bytes -> RAM output[0x6040]=0xc3c2c1c0 (expected 0xc3c2c1c0)
-[74345000]   D06 WORD[1]: UART input bytes -> RAM output[0x6044]=0xc7c6c5c4 (expected 0xc7c6c5c4)
-[74345000] PASS D06: Peripheral -> Memory /       TRANSPARENT; physical UART input matches RAM
-[75732000] UART TX observed byte: 0x58
-[75732000] D07 ACTIVE: Memory -> Peripheral / Burst; capturing UART output
-[76005000] ACCESS REQUEST[7]: id=0x00 queued=0 type=2 mode=0 src=0x7000 dst=0x0000 length=8
-[78726000] CPU GRANT[7]: request accepted; DMA may now reach IOMMU/AXI/UART
-[78906000] UART TX observed byte: 0x10
-[78906000]   D07 BYTE[0]: RAM input=0x10 -> physical UART output=0x10 MATCH
-[79313000] UART TX observed byte: 0x11
-[79313000]   D07 BYTE[1]: RAM input=0x11 -> physical UART output=0x11 MATCH
-[79719000] UART TX observed byte: 0x12
-[79719000]   D07 BYTE[2]: RAM input=0x12 -> physical UART output=0x12 MATCH
-[80126000] UART TX observed byte: 0x13
-[80126000]   D07 BYTE[3]: RAM input=0x13 -> physical UART output=0x13 MATCH
-[80533000] UART TX observed byte: 0x14
-[80533000]   D07 BYTE[4]: RAM input=0x14 -> physical UART output=0x14 MATCH
-[80940000] UART TX observed byte: 0x15
-[80940000]   D07 BYTE[5]: RAM input=0x15 -> physical UART output=0x15 MATCH
-[81346000] UART TX observed byte: 0x16
-[81346000]   D07 BYTE[6]: RAM input=0x16 -> physical UART output=0x16 MATCH
-[81753000] UART TX observed byte: 0x17
-[81753000]   D07 BYTE[7]: RAM input=0x17 -> physical UART output=0x17 MATCH
-[81753000] PASS D07 DATA: all eight RAM bytes emerged from the actual UART path
-[82913000] UART TX observed byte: 0x37
-[82913000]   D07 CONTROL: scheduler latched direction=2 mode=0
-[82913000] PASS D07: Memory -> Peripheral / Burst; DMA completed without fault
-[84407000] UART TX observed byte: 0x59
-[84407000] D08 ACTIVE: Memory -> Peripheral / Cycle-Stealing; capturing UART output
-[84680000] ACCESS REQUEST[8]: id=0x00 queued=0 type=2 mode=1 src=0x7020 dst=0x0000 length=8
-[87401000] CPU GRANT[8]: request accepted; DMA may now reach IOMMU/AXI/UART
-[87581000] UART TX observed byte: 0x20
-[87581000]   D08 BYTE[0]: RAM input=0x20 -> physical UART output=0x20 MATCH
-[87988000] UART TX observed byte: 0x21
-[87988000]   D08 BYTE[1]: RAM input=0x21 -> physical UART output=0x21 MATCH
-[88394000] UART TX observed byte: 0x22
-[88394000]   D08 BYTE[2]: RAM input=0x22 -> physical UART output=0x22 MATCH
-[88801000] UART TX observed byte: 0x23
-[88801000]   D08 BYTE[3]: RAM input=0x23 -> physical UART output=0x23 MATCH
-[89208000] UART TX observed byte: 0x24
-[89208000]   D08 BYTE[4]: RAM input=0x24 -> physical UART output=0x24 MATCH
-[89615000] UART TX observed byte: 0x25
-[89615000]   D08 BYTE[5]: RAM input=0x25 -> physical UART output=0x25 MATCH
-[90021000] UART TX observed byte: 0x26
-[90021000]   D08 BYTE[6]: RAM input=0x26 -> physical UART output=0x26 MATCH
-[90428000] UART TX observed byte: 0x27
-[90428000]   D08 BYTE[7]: RAM input=0x27 -> physical UART output=0x27 MATCH
-[90428000] PASS D08 DATA: all eight RAM bytes emerged from the actual UART path
-[91588000] UART TX observed byte: 0x38
-[91588000]   D08 CONTROL: scheduler latched direction=2 mode=1
-[91588000] PASS D08: Memory -> Peripheral / Cycle-Stealing; DMA completed without fault
-[93082000] UART TX observed byte: 0x5a
-[93082000] D09 ACTIVE: Memory -> Peripheral / Transparent; capturing UART output
-[93355000] ACCESS REQUEST[9]: id=0x00 queued=0 type=2 mode=2 src=0x7040 dst=0x0000 length=8
-[96076000] CPU GRANT[9]: request accepted; DMA may now reach IOMMU/AXI/UART
-[96256000] UART TX observed byte: 0x30
-[96256000]   D09 BYTE[0]: RAM input=0x30 -> physical UART output=0x30 MATCH
-[96663000] UART TX observed byte: 0x31
-[96663000]   D09 BYTE[1]: RAM input=0x31 -> physical UART output=0x31 MATCH
-[97069000] UART TX observed byte: 0x32
-[97069000]   D09 BYTE[2]: RAM input=0x32 -> physical UART output=0x32 MATCH
-[97476000] UART TX observed byte: 0x33
-[97476000]   D09 BYTE[3]: RAM input=0x33 -> physical UART output=0x33 MATCH
-[97883000] UART TX observed byte: 0x34
-[97883000]   D09 BYTE[4]: RAM input=0x34 -> physical UART output=0x34 MATCH
-[98290000] UART TX observed byte: 0x35
-[98290000]   D09 BYTE[5]: RAM input=0x35 -> physical UART output=0x35 MATCH
-[98696000] UART TX observed byte: 0x36
-[98696000]   D09 BYTE[6]: RAM input=0x36 -> physical UART output=0x36 MATCH
-[99103000] UART TX observed byte: 0x37
-[99103000]   D09 BYTE[7]: RAM input=0x37 -> physical UART output=0x37 MATCH
-[99103000] PASS D09 DATA: all eight RAM bytes emerged from the actual UART path
-[100370000] UART TX observed byte: 0x39
-[100370000]   D09 CONTROL: scheduler latched direction=2 mode=2
-[100370000] PASS D09: Memory -> Peripheral / Transparent; DMA completed without fault
-[127676000] ACCESS REQUEST[10]: id=0x40 queued=1 type=0 mode=0 src=0x4100 dst=0x5200 length=4
-[130890000] CPU GRANT[10]: request accepted; DMA may now reach IOMMU/AXI/UART
-[131190000] ACCESS REQUEST[11]: id=0x41 queued=1 type=0 mode=0 src=0x4120 dst=0x5220 length=4
-[134930000] CPU GRANT[11]: request accepted; DMA may now reach IOMMU/AXI/UART
-[135230000] ACCESS REQUEST[12]: id=0x42 queued=1 type=0 mode=0 src=0x4140 dst=0x5240 length=4
-[138971000] CPU GRANT[12]: request accepted; DMA may now reach IOMMU/AXI/UART
-[139271000] ACCESS REQUEST[13]: id=0x43 queued=1 type=0 mode=0 src=0x4160 dst=0x5260 length=4
-[143012000] CPU GRANT[13]: request accepted; DMA may now reach IOMMU/AXI/UART
-[143312000] ACCESS REQUEST[14]: id=0x44 queued=1 type=0 mode=0 src=0x4180 dst=0x5280 length=4
-[147053000] CPU GRANT[14]: request accepted; DMA may now reach IOMMU/AXI/UART
-[147353000] ACCESS REQUEST[15]: id=0x45 queued=1 type=0 mode=0 src=0x41a0 dst=0x52a0 length=4
-[151094000] CPU GRANT[15]: request accepted; DMA may now reach IOMMU/AXI/UART
-[151394000] ACCESS REQUEST[16]: id=0x46 queued=1 type=0 mode=0 src=0x41c0 dst=0x52c0 length=4
-[155134000] CPU GRANT[16]: request accepted; DMA may now reach IOMMU/AXI/UART
-[155434000] ACCESS REQUEST[17]: id=0x47 queued=1 type=0 mode=0 src=0x41e0 dst=0x52e0 length=4
-[159175000] CPU GRANT[17]: request accepted; DMA may now reach IOMMU/AXI/UART
-[184167000] UART TX observed byte: 0x51
-[184167000]   QUEUE[0] RAM[0x4100]=0x51000000 -> RAM[0x5200]=0x51000000    MATCH
-[184167000]   QUEUE[1] RAM[0x4120]=0x51000001 -> RAM[0x5220]=0x51000001    MATCH
-[184167000]   QUEUE[2] RAM[0x4140]=0x51000002 -> RAM[0x5240]=0x51000002    MATCH
-[184167000]   QUEUE[3] RAM[0x4160]=0x51000003 -> RAM[0x5260]=0x51000003    MATCH
-[184167000]   QUEUE[4] RAM[0x4180]=0x51000004 -> RAM[0x5280]=0x51000004    MATCH
-[184167000]   QUEUE[5] RAM[0x41a0]=0x51000005 -> RAM[0x52a0]=0x51000005    MATCH
-[184167000]   QUEUE[6] RAM[0x41c0]=0x51000006 -> RAM[0x52c0]=0x51000006    MATCH
-[184167000]   QUEUE[7] RAM[0x41e0]=0x51000007 -> RAM[0x52e0]=0x51000007    MATCH
-[184167000] PASS Q01: PicoRV32 submitted eight scattered descriptors; FIFO order, data, and completions matched
-[184574000] UART TX observed byte: 0x50
-[184574000] PASS ACCESS CONTROL: 17 real requests, 17 CPU grants, 0 denies, 0 authorization bypasses
-[184574000] PASS: PicoRV32 executed all 3 directions x 3 modes plus the eight-entry descriptor queue
-[184574000] SOC TEST PASSED: D01-D09 plus CPU-driven descriptor FIFO/scatter-gather Q01
+[27142000] UART TX observed byte: 0x31
+[27142000]   D01 CONTROL: scheduler latched direction=0 mode=0
+[27142000]   D01 WORD[0]: RAM input[0x4000]=0x11111111 -> RAM output[0x5000]=0x11111111
+[27142000]   D01 WORD[1]: RAM input[0x4004]=0x22222222 -> RAM output[0x5004]=0x22222222
+[27142000]   D01 WORD[2]: RAM input[0x4008]=0x33333333 -> RAM output[0x5008]=0x33333333
+[27142000]   D01 WORD[3]: RAM input[0x400c]=0x44444444 -> RAM output[0x500c]=0x44444444
+[27142000] PASS D01: Memory -> Memory /             BURST; actual RAM data matches
+[31550000] UART TX observed byte: 0x32
+[31550000]   D02 CONTROL: scheduler latched direction=0 mode=1
+[31550000]   D02 WORD[0]: RAM input[0x4020]=0x12121212 -> RAM output[0x5020]=0x12121212
+[31550000]   D02 WORD[1]: RAM input[0x4024]=0x23232323 -> RAM output[0x5024]=0x23232323
+[31550000] PASS D02: Memory -> Memory /    CYCLE-STEALING; actual RAM data matches
+[35957000] UART TX observed byte: 0x33
+[35957000]   D03 CONTROL: scheduler latched direction=0 mode=2
+[35957000]   D03 WORD[0]: RAM input[0x4040]=0x34343434 -> RAM output[0x5040]=0x34343434
+[35957000]   D03 WORD[1]: RAM input[0x4044]=0x45454545 -> RAM output[0x5044]=0x45454545
+[35957000] PASS D03: Memory -> Memory /       TRANSPARENT; actual RAM data matches
+[37611000] UART TX observed byte: 0x41
+[37611000] D04 ACTIVE: Peripheral -> Memory / Burst
+[37611000] D04 INPUT: sending eight physical 8N1 UART bytes 0xa0..0xa7
+[38014000]   D04 UART RX input byte[0]=0xa0
+[38421000]   D04 UART RX input byte[1]=0xa1
+[38828000]   D04 UART RX input byte[2]=0xa2
+[39235000]   D04 UART RX input byte[3]=0xa3
+[39641000]   D04 UART RX input byte[4]=0xa4
+[40048000]   D04 UART RX input byte[5]=0xa5
+[40455000]   D04 UART RX input byte[6]=0xa6
+[40862000]   D04 UART RX input byte[7]=0xa7
+[40862000] D04 INPUT COMPLETE: all eight UART frames reached uart_rx_i
+[43112000] UART TX observed byte: 0x34
+[43112000]   D04 CONTROL: scheduler latched direction=1 mode=0
+[43112000]   D04 WORD[0]: UART input bytes -> RAM output[0x6000]=0xa3a2a1a0 (expected 0xa3a2a1a0)
+[43112000]   D04 WORD[1]: UART input bytes -> RAM output[0x6004]=0xa7a6a5a4 (expected 0xa7a6a5a4)
+[43112000] PASS D04: Peripheral -> Memory /             BURST; physical UART input matches RAM
+[44872000] UART TX observed byte: 0x42
+[44872000] D05 ACTIVE: Peripheral -> Memory / Cycle-Stealing
+[44872000] D05 INPUT: sending eight physical 8N1 UART bytes 0xb0..0xb7
+[45276000]   D05 UART RX input byte[0]=0xb0
+[45682000]   D05 UART RX input byte[1]=0xb1
+[46089000]   D05 UART RX input byte[2]=0xb2
+[46496000]   D05 UART RX input byte[3]=0xb3
+[46903000]   D05 UART RX input byte[4]=0xb4
+[47309000]   D05 UART RX input byte[5]=0xb5
+[47716000]   D05 UART RX input byte[6]=0xb6
+[48123000]   D05 UART RX input byte[7]=0xb7
+[48123000] D05 INPUT COMPLETE: all eight UART frames reached uart_rx_i
+[50373000] UART TX observed byte: 0x35
+[50373000]   D05 CONTROL: scheduler latched direction=1 mode=1
+[50373000]   D05 WORD[0]: UART input bytes -> RAM output[0x6020]=0xb3b2b1b0 (expected 0xb3b2b1b0)
+[50373000]   D05 WORD[1]: UART input bytes -> RAM output[0x6024]=0xb7b6b5b4 (expected 0xb7b6b5b4)
+[50373000] PASS D05: Peripheral -> Memory /    CYCLE-STEALING; physical UART input matches RAM
+[52134000] UART TX observed byte: 0x43
+[52134000] D06 ACTIVE: Peripheral -> Memory / Transparent
+[52134000] D06 INPUT: sending eight physical 8N1 UART bytes 0xc0..0xc7
+[52537000]   D06 UART RX input byte[0]=0xc0
+[52944000]   D06 UART RX input byte[1]=0xc1
+[53351000]   D06 UART RX input byte[2]=0xc2
+[53757000]   D06 UART RX input byte[3]=0xc3
+[54164000]   D06 UART RX input byte[4]=0xc4
+[54571000]   D06 UART RX input byte[5]=0xc5
+[54978000]   D06 UART RX input byte[6]=0xc6
+[55384000]   D06 UART RX input byte[7]=0xc7
+[55384000] D06 INPUT COMPLETE: all eight UART frames reached uart_rx_i
+[57635000] UART TX observed byte: 0x36
+[57635000]   D06 CONTROL: scheduler latched direction=1 mode=2
+[57635000]   D06 WORD[0]: UART input bytes -> RAM output[0x6040]=0xc3c2c1c0 (expected 0xc3c2c1c0)
+[57635000]   D06 WORD[1]: UART input bytes -> RAM output[0x6044]=0xc7c6c5c4 (expected 0xc7c6c5c4)
+[57635000] PASS D06: Peripheral -> Memory /       TRANSPARENT; physical UART input matches RAM
+[59022000] UART TX observed byte: 0x58
+[59022000] D07 ACTIVE: Memory -> Peripheral / Burst; capturing UART output
+[59462000] UART TX observed byte: 0x10
+[59462000]   D07 BYTE[0]: RAM input=0x10 -> physical UART output=0x10 MATCH
+[59869000] UART TX observed byte: 0x11
+[59869000]   D07 BYTE[1]: RAM input=0x11 -> physical UART output=0x11 MATCH
+[60275000] UART TX observed byte: 0x12
+[60275000]   D07 BYTE[2]: RAM input=0x12 -> physical UART output=0x12 MATCH
+[60682000] UART TX observed byte: 0x13
+[60682000]   D07 BYTE[3]: RAM input=0x13 -> physical UART output=0x13 MATCH
+[61089000] UART TX observed byte: 0x14
+[61089000]   D07 BYTE[4]: RAM input=0x14 -> physical UART output=0x14 MATCH
+[61496000] UART TX observed byte: 0x15
+[61496000]   D07 BYTE[5]: RAM input=0x15 -> physical UART output=0x15 MATCH
+[61902000] UART TX observed byte: 0x16
+[61902000]   D07 BYTE[6]: RAM input=0x16 -> physical UART output=0x16 MATCH
+[62309000] UART TX observed byte: 0x17
+[62309000]   D07 BYTE[7]: RAM input=0x17 -> physical UART output=0x17 MATCH
+[62309000] PASS D07 DATA: all eight RAM bytes emerged from the actual UART path
+[63909000] UART TX observed byte: 0x37
+[63909000]   D07 CONTROL: scheduler latched direction=2 mode=0
+[63909000] PASS D07: Memory -> Peripheral / Burst; DMA completed without fault
+[65403000] UART TX observed byte: 0x59
+[65403000] D08 ACTIVE: Memory -> Peripheral / Cycle-Stealing; capturing UART output
+[65843000] UART TX observed byte: 0x20
+[65843000]   D08 BYTE[0]: RAM input=0x20 -> physical UART output=0x20 MATCH
+[66250000] UART TX observed byte: 0x21
+[66250000]   D08 BYTE[1]: RAM input=0x21 -> physical UART output=0x21 MATCH
+[66657000] UART TX observed byte: 0x22
+[66657000]   D08 BYTE[2]: RAM input=0x22 -> physical UART output=0x22 MATCH
+[67063000] UART TX observed byte: 0x23
+[67063000]   D08 BYTE[3]: RAM input=0x23 -> physical UART output=0x23 MATCH
+[67470000] UART TX observed byte: 0x24
+[67470000]   D08 BYTE[4]: RAM input=0x24 -> physical UART output=0x24 MATCH
+[67877000] UART TX observed byte: 0x25
+[67877000]   D08 BYTE[5]: RAM input=0x25 -> physical UART output=0x25 MATCH
+[68284000] UART TX observed byte: 0x26
+[68284000]   D08 BYTE[6]: RAM input=0x26 -> physical UART output=0x26 MATCH
+[68690000] UART TX observed byte: 0x27
+[68690000]   D08 BYTE[7]: RAM input=0x27 -> physical UART output=0x27 MATCH
+[68690000] PASS D08 DATA: all eight RAM bytes emerged from the actual UART path
+[69831000] UART TX observed byte: 0x38
+[69831000]   D08 CONTROL: scheduler latched direction=2 mode=1
+[69831000] PASS D08: Memory -> Peripheral / Cycle-Stealing; DMA completed without fault
+[71324000] UART TX observed byte: 0x5a
+[71324000] D09 ACTIVE: Memory -> Peripheral / Transparent; capturing UART output
+[71764000] UART TX observed byte: 0x30
+[71764000]   D09 BYTE[0]: RAM input=0x30 -> physical UART output=0x30 MATCH
+[72171000] UART TX observed byte: 0x31
+[72171000]   D09 BYTE[1]: RAM input=0x31 -> physical UART output=0x31 MATCH
+[72578000] UART TX observed byte: 0x32
+[72578000]   D09 BYTE[2]: RAM input=0x32 -> physical UART output=0x32 MATCH
+[72985000] UART TX observed byte: 0x33
+[72985000]   D09 BYTE[3]: RAM input=0x33 -> physical UART output=0x33 MATCH
+[73391000] UART TX observed byte: 0x34
+[73391000]   D09 BYTE[4]: RAM input=0x34 -> physical UART output=0x34 MATCH
+[73798000] UART TX observed byte: 0x35
+[73798000]   D09 BYTE[5]: RAM input=0x35 -> physical UART output=0x35 MATCH
+[74205000] UART TX observed byte: 0x36
+[74205000]   D09 BYTE[6]: RAM input=0x36 -> physical UART output=0x36 MATCH
+[74612000] UART TX observed byte: 0x37
+[74612000]   D09 BYTE[7]: RAM input=0x37 -> physical UART output=0x37 MATCH
+[74612000] PASS D09 DATA: all eight RAM bytes emerged from the actual UART path
+[75752000] UART TX observed byte: 0x39
+[75752000]   D09 CONTROL: scheduler latched direction=2 mode=2
+[75752000] PASS D09: Memory -> Peripheral / Transparent; DMA completed without fault
+[129463000] UART TX observed byte: 0x51
+[129463000]   QUEUE[0] RAM[0x4100]=0x51000000 -> RAM[0x5200]=0x51000000    MATCH
+[129463000]   QUEUE[1] RAM[0x4120]=0x51000001 -> RAM[0x5220]=0x51000001    MATCH
+[129463000]   QUEUE[2] RAM[0x4140]=0x51000002 -> RAM[0x5240]=0x51000002    MATCH
+[129463000]   QUEUE[3] RAM[0x4160]=0x51000003 -> RAM[0x5260]=0x51000003    MATCH
+[129463000]   QUEUE[4] RAM[0x4180]=0x51000004 -> RAM[0x5280]=0x51000004    MATCH
+[129463000]   QUEUE[5] RAM[0x41a0]=0x51000005 -> RAM[0x52a0]=0x51000005    MATCH
+[129463000]   QUEUE[6] RAM[0x41c0]=0x51000006 -> RAM[0x52c0]=0x51000006    MATCH
+[129463000]   QUEUE[7] RAM[0x41e0]=0x51000007 -> RAM[0x52e0]=0x51000007    MATCH
+[129463000] PASS Q01: PicoRV32 submitted eight scattered descriptors; FIFO order, data, and completions matched
+[131643000] UART TX observed byte: 0x52
+[131643000] P01 ACTIVE: no CPU START; waiting for UART RX to request DMA and CPU grant
+[131643000] P01 INPUT: UART autonomously sends eight bytes 0xE0..0xE7 before any CPU START
+[132046000]   P01 UART RX autonomous byte[0]=0xe0
+[132453000]   P01 UART RX autonomous byte[1]=0xe1
+[132860000]   P01 UART RX autonomous byte[2]=0xe2
+[133267000]   P01 UART RX autonomous byte[3]=0xe3
+[133290000] ACCESS REQUEST[1]: peripheral=1 id=0xff queued=0 type=1 mode=0 src=0x0000 dst=0x6060 length=8
+[133673000]   P01 UART RX autonomous byte[4]=0xe4
+[134080000]   P01 UART RX autonomous byte[5]=0xe5
+[134487000]   P01 UART RX autonomous byte[6]=0xe6
+[134894000]   P01 UART RX autonomous byte[7]=0xe7
+[134894000] P01 INPUT COMPLETE: UART supplied two AXI-Stream words
+[136424000] CPU GRANT[1]: request accepted; DMA may now reach IOMMU/AXI/UART
+[138851000] UART TX observed byte: 0x56
+[138851000] PASS P01: UART generated the only access request; CPU granted it; RAM contains E0..E7
+[139258000] UART TX observed byte: 0x50
+[139258000] PASS HYBRID ACCESS: CPU START/PUSH needed no duplicate grants; one UART request received one CPU grant
+[139258000] PASS: PicoRV32 executed all 3 directions x 3 modes, eight queued descriptors, and autonomous UART DMA
+[139258000] SOC TEST PASSED: D01-D09 + Q01 + autonomous peripheral P01

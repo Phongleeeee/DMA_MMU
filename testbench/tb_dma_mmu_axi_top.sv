@@ -1796,12 +1796,12 @@ module tb_dma_mmu_axi_top #(
                     "Q02-TOTAL", "completion counter includes eight successes, one later success, and one fault");
 
         // -------------------------------------------------------------
-        log_message("A01-A03: CPU authorization protects RAM/UART before DMA launch");
+        log_message("A01-A04: hybrid CPU-authorized and peripheral-autonomous DMA access");
         axil_write(8'h00, 32'h0000_0006); // clear status, enable IRQ
-        axil_write(8'h70, 32'h0000_0001); // manual authorization
+        axil_write(8'h70, 32'h0000_0001); // grant/deny applies to peripheral requests
 
-        // A01: a legacy command must remain completely outside the data
-        // plane until CPU software explicitly grants the captured request.
+        // A01: a legacy START is itself the CPU authorization.  It must not
+        // create a second request IRQ or wait for a redundant grant.
         mem_inst.mem['h000] = 32'ha010_0001;
         mem_inst.mem['h400] = 32'd0;
         configure_dma(16'h1000, 16'h2000, 4,
@@ -1809,71 +1809,20 @@ module tb_dma_mmu_axi_top #(
         ar_before = ar_count;
         aw_before = aw_count;
         axil_write(8'h00, 32'h0000_0005); // START + IRQ enable
-        access_status = 0;
-        queue_timeout = 0;
-        while (!access_status[0] && queue_timeout < 100) begin
-            axil_read(8'h74, access_status);
-            queue_timeout = queue_timeout + 1;
-        end
-        axil_read(8'h7c, access_src);
-        axil_read(8'h80, access_dst);
-        axil_read(8'h84, access_len);
-        repeat (10) @(posedge clk);
-        edge_result(access_status[0] && !access_status[1]
-                    && access_status[7:4] == 4'h0
-                    && access_src[15:0] == 16'h1000
-                    && access_dst[15:0] == 16'h2000
-                    && access_len == 4,
-                    "A01-REQ", "CPU read the pending M2M/Burst request metadata");
-        edge_result(ar_count == ar_before && aw_count == aw_before
-                    && mem_inst.mem['h400] == 0 && irq,
-                    "A01-BLOCK", "no AXI transaction reached RAM before CPU grant; request raised IRQ");
-        axil_write(8'h78, 32'h0000_0001); // GRANT
         wait_dma(status);
         axil_read(8'h74, access_status);
         edge_result(!status[2] && mem_inst.mem['h400] == 32'ha010_0001
-                    && !access_status[1:0],
-                    "A01-GRANT", "grant launched DMA, copied exact data, and permission closed at completion");
+                    && ar_count > ar_before && aw_count > aw_before
+                    && !access_status[0] && !access_status[16],
+                    "A01-CPU", "CPU START executed immediately without a redundant request/grant handshake");
 
-        // A02: denial is reported as fault 0x70 and must not leak a single
-        // address/data beat to memory.
+        // A02: descriptor PUSH is also explicit CPU authorization.  Queue
+        // execution remains automatic even when peripheral grant mode is on.
         axil_write(8'h00, 32'h0000_0006);
         mem_inst.mem['h001] = 32'ha020_0002;
         mem_inst.mem['h401] = 32'd0;
-        configure_dma(16'h1004, 16'h2004, 4,
-                      2'd0, 2'd0, 8'd1);
-        ar_before = ar_count;
-        aw_before = aw_count;
-        start_dma();
-        wait (dut.access_request_pending);
-        axil_write(8'h78, 32'h0000_0002); // DENY
-        wait_dma(status);
-        axil_read(8'h74, access_status);
-        edge_result(status[2] && status[15:8] == 8'h70
-                    && access_status[2],
-                    "A02-DENY", "CPU denial returned dedicated access fault 0x70");
-        edge_result(ar_count == ar_before && aw_count == aw_before
-                    && mem_inst.mem['h401] == 0,
-                    "A02-BLOCK", "denied DMA generated no AXI read/write and changed no RAM data");
-        axil_write(8'h78, 32'h0000_0004); // clear denied sticky
-
-        // A03: queued/scatter-gather descriptors use the same handshake and
-        // expose their descriptor ID to CPU policy software.
-        axil_write(8'h00, 32'h0000_0006);
-        mem_inst.mem['h002] = 32'ha030_0003;
-        mem_inst.mem['h402] = 32'd0;
-        enqueue_descriptor(16'h1008, 16'h2008, 16'd4,
-                           2'd0, 2'd0, 8'd1, 1'b1, 8'ha3, 16'd0);
-        access_status = 0;
-        queue_timeout = 0;
-        while (!access_status[0] && queue_timeout < 100) begin
-            axil_read(8'h74, access_status);
-            queue_timeout = queue_timeout + 1;
-        end
-        edge_result(access_status[0] && access_status[3]
-                    && access_status[15:8] == 8'ha3,
-                    "A03-QUEUE", "queued descriptor requested permission with ID 0xA3");
-        axil_write(8'h78, 32'h0000_0001);
+        enqueue_descriptor(16'h1004, 16'h2004, 16'd4,
+                           2'd0, 2'd0, 8'd1, 1'b1, 8'ha2, 16'd0);
         queue_status = 0;
         queue_timeout = 0;
         while (!queue_status[13] && queue_timeout < 5000) begin
@@ -1881,13 +1830,77 @@ module tb_dma_mmu_axi_top #(
             queue_timeout = queue_timeout + 1;
         end
         pop_completion(completion_status, completion_transferred_bytes);
-        edge_result(completion_status[31:24] == 8'ha3
+        axil_read(8'h74, access_status);
+        edge_result(completion_status[31:24] == 8'ha2
                     && completion_status[2:0] == 3'b011
                     && completion_transferred_bytes == 4
-                    && mem_inst.mem['h402] == 32'ha030_0003,
-                    "A03-COMP", "granted queued descriptor completed with correct ID, bytes, and data");
+                    && mem_inst.mem['h401] == 32'ha020_0002
+                    && !access_status[0] && !access_status[16],
+                    "A02-QUEUE", "CPU-pushed descriptor executed immediately and preserved completion ID/data");
 
-        // Restore original automatic behavior before the legacy reset test.
+        // A03: UART RX can autonomously request an S2M transfer.  This is
+        // the only path that raises a request IRQ and waits for CPU grant.
+        axil_write(8'h00, 32'h0000_0006);
+        mem_inst.mem['h403] = 32'd0;
+        configure_dma(16'h0000, 16'h200c, 4,
+                      2'd1, 2'd0, 8'd1);
+        axil_write(8'h70, 32'h0000_0003); // grant mode + UART auto request
+        ar_before = ar_count;
+        aw_before = aw_count;
+        @(posedge clk);
+        s_axis_tdata <= 32'ha030_0003;
+        s_axis_tkeep <= 4'hf;
+        s_axis_tlast <= 1'b1;
+        s_axis_tvalid <= 1'b1;
+        wait (dut.access_request_pending);
+        axil_read(8'h74, access_status);
+        repeat (6) @(posedge clk);
+        log_message($sformatf(
+            "A03 request snapshot: status=0x%08x irq=%0d AR=%0d/%0d AW=%0d/%0d RAM=0x%08x",
+            access_status, irq, ar_count, ar_before, aw_count, aw_before,
+            mem_inst.mem['h403]));
+        edge_result(access_status[0] && access_status[16]
+                    && access_status[5:4] == 2'd1 && irq
+                    && ar_count == ar_before && aw_count == aw_before
+                    && mem_inst.mem['h403] == 0,
+                    "A03-REQ", "autonomous UART request raised IRQ and remained outside IOMMU/AXI before grant");
+        axil_write(8'h78, 32'h0000_0001); // GRANT
+        wait (s_axis_tready);
+        @(posedge clk);
+        s_axis_tvalid <= 1'b0;
+        s_axis_tlast <= 1'b0;
+        wait_dma(status);
+        axil_read(8'h74, access_status);
+        edge_result(!status[2] && mem_inst.mem['h403] == 32'ha030_0003
+                    && aw_count > aw_before && !access_status[1:0],
+                    "A03-GRANT", "CPU grant released the autonomous UART word through IOMMU into RAM");
+
+        // A04: denial must terminate the autonomous request with fault 0x70
+        // and must not leak an AXI write or modify memory.
+        axil_write(8'h00, 32'h0000_0006);
+        mem_inst.mem['h404] = 32'd0;
+        configure_dma(16'h0000, 16'h2010, 4,
+                      2'd1, 2'd0, 8'd1);
+        aw_before = aw_count;
+        @(posedge clk);
+        s_axis_tdata <= 32'ha040_0004;
+        s_axis_tkeep <= 4'hf;
+        s_axis_tlast <= 1'b1;
+        s_axis_tvalid <= 1'b1;
+        wait (dut.access_request_pending);
+        axil_write(8'h78, 32'h0000_0002); // DENY
+        @(posedge clk);
+        s_axis_tvalid <= 1'b0;
+        s_axis_tlast <= 1'b0;
+        wait_dma(status);
+        axil_read(8'h74, access_status);
+        edge_result(status[2] && status[15:8] == 8'h70
+                    && access_status[2] && access_status[16]
+                    && aw_count == aw_before && mem_inst.mem['h404] == 0,
+                    "A04-DENY", "CPU denial returned fault 0x70 with no AXI write or RAM change");
+        axil_write(8'h78, 32'h0000_0004); // clear denied sticky
+
+        // Restore default behavior before the legacy reset test.
         axil_write(8'h70, 32'h0000_0000);
         axil_write(8'h00, 32'h0000_0002);
 

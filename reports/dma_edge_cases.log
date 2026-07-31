@@ -58,14 +58,12 @@ Clock=149.993 MHz, DATA_WIDTH=32 bits, PAGE_SIZE=4096 bytes
 [22975000] PASS Q02-COMP1 faulting descriptor reported IOMMU write-permission fault 0x32
 [23055000] PASS Q02-FLUSH software flushed the retained descriptor and cleared halt state
 [23081000] PASS Q02-TOTAL completion counter includes eight successes, one later success, and one fault
-[23521000] PASS  A01-REQ CPU read the pending M2M/Burst request metadata
-[23521000] PASS A01-BLOCK no AXI transaction reached RAM before CPU grant; request raised IRQ
-[23821000] PASS A01-GRANT grant launched DMA, copied exact data, and permission closed at completion
-[24141000] PASS A02-DENY CPU denial returned dedicated access fault 0x70
-[24141000] PASS A02-BLOCK denied DMA generated no AXI read/write and changed no RAM data
-[24468000] PASS A03-QUEUE queued descriptor requested permission with ID 0xA3
-[24828000] PASS A03-COMP granted queued descriptor completed with correct ID, bytes, and data
-[25195000] PASS      E20 mid-transfer reset returned scheduler/registers/AXI outputs to idle with no stale DONE/FAULT
-[25248000] PASS  E20-TLB reset also cleared TLB hit/miss counters
+[23615000] PASS  A01-CPU CPU START executed immediately without a redundant request/grant handshake
+[24235000] PASS A02-QUEUE CPU-pushed descriptor executed immediately and preserved completion ID/data
+[24548000] PASS  A03-REQ autonomous UART request raised IRQ and remained outside IOMMU/AXI before grant
+[24788000] PASS A03-GRANT CPU grant released the autonomous UART word through IOMMU into RAM
+[25095000] PASS A04-DENY CPU denial returned fault 0x70 with no AXI write or RAM change
+[25495000] PASS      E20 mid-transfer reset returned scheduler/registers/AXI outputs to idle with no stale DONE/FAULT
+[25548000] PASS  E20-TLB reset also cleared TLB hit/miss counters
 ------------------------------------------------------------
 ALL DMA/IOMMU/AXI EDGE AND ROBUSTNESS TESTS PASSED

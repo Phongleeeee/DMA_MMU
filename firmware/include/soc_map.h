@@ -61,9 +61,13 @@
 #define DMA_COMP_POP        (*(volatile unsigned *)(SOC_DMA_BASE + 0x68u))
 #define DMA_COMP_TOTAL      (*(volatile unsigned *)(SOC_DMA_BASE + 0x6cu))
 
-/* Optional CPU authorization handshake.  It is disabled after reset for
- * backward compatibility.  When enabled, every legacy or queued descriptor
- * stops before IOMMU/AXI/AXI-Stream activity until firmware grants it. */
+/* Hybrid DMA authorization.
+ *
+ * CPU-issued START and descriptor PUSH commands are already authorized by
+ * software and therefore execute immediately.  Bit 1 optionally lets an
+ * external AXI-Stream source (UART RX in this SoC) create an autonomous S2M
+ * request.  When bit 0 is also set, only that autonomous request stops before
+ * IOMMU/AXI activity and raises IRQ until firmware writes GRANT or DENY. */
 #define DMA_ACCESS_CTRL     (*(volatile unsigned *)(SOC_DMA_BASE + 0x70u))
 #define DMA_ACCESS_STATUS   (*(volatile unsigned *)(SOC_DMA_BASE + 0x74u))
 #define DMA_ACCESS_COMMAND  (*(volatile unsigned *)(SOC_DMA_BASE + 0x78u))
@@ -72,7 +76,10 @@
 #define DMA_ACCESS_LENGTH   (*(volatile unsigned *)(SOC_DMA_BASE + 0x84u))
 #define DMA_ACCESS_INFO     (*(volatile unsigned *)(SOC_DMA_BASE + 0x88u))
 
-#define DMA_ACCESS_MANUAL_ENABLE (1u << 0)
+#define DMA_ACCESS_PERIPH_GRANT_ENABLE   (1u << 0)
+#define DMA_ACCESS_PERIPH_REQUEST_ENABLE (1u << 1)
+/* Compatibility alias for older firmware sources. */
+#define DMA_ACCESS_MANUAL_ENABLE DMA_ACCESS_PERIPH_GRANT_ENABLE
 #define DMA_ACCESS_GRANT         (1u << 0)
 #define DMA_ACCESS_DENY          (1u << 1)
 #define DMA_ACCESS_CLEAR_DENIED  (1u << 2)
@@ -80,6 +87,7 @@
 #define DMA_ACCESS_ACTIVE        (1u << 1)
 #define DMA_ACCESS_DENIED        (1u << 2)
 #define DMA_ACCESS_QUEUED        (1u << 3)
+#define DMA_ACCESS_PERIPHERAL    (1u << 16)
 #define DMA_ACCESS_TYPE(v)       (((v) >> 4) & 0x3u)
 #define DMA_ACCESS_MODE(v)       (((v) >> 6) & 0x3u)
 #define DMA_ACCESS_ID(v)         (((v) >> 8) & 0xffu)

@@ -33,6 +33,7 @@ module tb_dma_mmu_picorv32_soc #(
     logic [2:0] m2s_checked;
     logic queue_checked;
     logic cpu_mmu_checked;
+    logic peripheral_autonomous_checked;
     logic capture_m2s;
     logic access_pending_d;
     integer access_request_count;
@@ -125,6 +126,7 @@ module tb_dma_mmu_picorv32_soc #(
         m2s_checked = 3'b000;
         queue_checked = 1'b0;
         cpu_mmu_checked = 1'b0;
+        peripheral_autonomous_checked = 1'b0;
         capture_m2s = 1'b0;
         access_pending_d = 1'b0;
         access_request_count = 0;
@@ -311,8 +313,10 @@ module tb_dma_mmu_picorv32_soc #(
         rst_n <= 1'b1;
     end
 
-    // A/B/C are emitted only after the corresponding real S2M DMA command
-    // has started.  This process is the external UART peripheral.
+    // A/B/C are emitted after CPU-issued S2M commands start.  R is different:
+    // it sends E0..E7 before START so UART RX itself creates the autonomous
+    // DMA request that firmware must grant.  This process models the external
+    // serial peripheral and drives real 8N1 frames into uart_rx_i.
     initial begin : uart_rx_stimulus
         integer request_index;
         integer n;
@@ -321,19 +325,29 @@ module tb_dma_mmu_picorv32_soc #(
             @uart_rx_request;
             request_index = pending_s2m_index;
             if (!test_done_o) begin
-                soc_log($sformatf(
-                    "D0%0d INPUT: sending eight physical 8N1 UART bytes 0x%02x..0x%02x",
-                    request_index + 4, 8'hA0 + request_index*16,
-                    8'hA7 + request_index*16));
-                for (n = 0; n < 8; n = n + 1) begin
-                    value = 8'hA0 + request_index*16 + n;
-                    send_uart_byte(value);
-                    soc_log($sformatf("  D0%0d UART RX input byte[%0d]=0x%02x",
-                        request_index + 4, n, value));
+                if (request_index == 3) begin
+                    soc_log("P01 INPUT: UART autonomously sends eight bytes 0xE0..0xE7 before any CPU START");
+                    for (n = 0; n < 8; n = n + 1) begin
+                        value = 8'hE0 + n;
+                        send_uart_byte(value);
+                        soc_log($sformatf("  P01 UART RX autonomous byte[%0d]=0x%02x", n, value));
+                    end
+                    soc_log("P01 INPUT COMPLETE: UART supplied two AXI-Stream words");
+                end else begin
+                    soc_log($sformatf(
+                        "D0%0d INPUT: sending eight physical 8N1 UART bytes 0x%02x..0x%02x",
+                        request_index + 4, 8'hA0 + request_index*16,
+                        8'hA7 + request_index*16));
+                    for (n = 0; n < 8; n = n + 1) begin
+                        value = 8'hA0 + request_index*16 + n;
+                        send_uart_byte(value);
+                        soc_log($sformatf("  D0%0d UART RX input byte[%0d]=0x%02x",
+                            request_index + 4, n, value));
+                    end
+                    s2m_injected[request_index] = 1'b1;
+                    soc_log($sformatf("D0%0d INPUT COMPLETE: all eight UART frames reached uart_rx_i",
+                        request_index + 4));
                 end
-                s2m_injected[request_index] = 1'b1;
-                soc_log($sformatf("D0%0d INPUT COMPLETE: all eight UART frames reached uart_rx_i",
-                    request_index + 4));
             end
         end
     end
@@ -346,8 +360,9 @@ module tb_dma_mmu_picorv32_soc #(
                 && !access_pending_d) begin
                 access_request_count = access_request_count + 1;
                 soc_log($sformatf(
-                    "ACCESS REQUEST[%0d]: id=0x%02x queued=%0d type=%0d mode=%0d src=0x%04x dst=0x%04x length=%0d",
+                    "ACCESS REQUEST[%0d]: peripheral=%0d id=0x%02x queued=%0d type=%0d mode=%0d src=0x%04x dst=0x%04x length=%0d",
                     access_request_count,
+                    dut.dma_iommu_inst.access_request_peripheral,
                     dut.dma_iommu_inst.access_request_id,
                     dut.dma_iommu_inst.access_request_queued,
                     dut.dma_iommu_inst.access_request_type,
@@ -567,23 +582,54 @@ module tb_dma_mmu_picorv32_soc #(
 
                     8'h51: verify_descriptor_queue(); // Q
 
+                    8'h52: begin // R: external UART now creates autonomous request
+                        if (!queue_checked) begin
+                            $error("P01 started before descriptor queue passed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: invalid phase before P01");
+                        end else begin
+                            pending_s2m_index = 3;
+                            soc_log("P01 ACTIVE: no CPU START; waiting for UART RX to request DMA and CPU grant");
+                            -> uart_rx_request;
+                        end
+                    end
+
+                    8'h56: begin // V: autonomous transfer verified by firmware
+                        if (dut.system_ram_inst.mem[16'h6060 >> 2]
+                                !== 32'hE3E2_E1E0
+                            || dut.system_ram_inst.mem[16'h6064 >> 2]
+                                !== 32'hE7E6_E5E4
+                            || access_request_count != 1
+                            || access_grant_count != 1
+                            || access_deny_count != 0
+                            || !dut.dma_iommu_inst.access_request_peripheral) begin
+                            $error("P01 autonomous UART DMA verification failed");
+                            complete_soc_test(1'b0,
+                                "SOC TEST FAILED: peripheral request/grant/data path");
+                        end else begin
+                            peripheral_autonomous_checked = 1'b1;
+                            soc_log("PASS P01: UART generated the only access request; CPU granted it; RAM contains E0..E7");
+                        end
+                    end
+
                     8'h50: begin // P
                         if (m2m_checked !== 3'b111
                             || s2m_checked !== 3'b111
                             || m2s_checked !== 3'b111
                             || !queue_checked
                             || !cpu_mmu_checked
-                            || access_request_count != 17
-                            || access_grant_count != 17
+                            || !peripheral_autonomous_checked
+                            || access_request_count != 1
+                            || access_grant_count != 1
                             || access_deny_count != 0) begin
                             $error("Firmware pass arrived before all nine checks completed");
                             complete_soc_test(1'b0,
                                 "SOC TEST FAILED: incomplete D01-D09/Q01/access-controller verification");
                         end else begin
-                            soc_log("PASS ACCESS CONTROL: 17 real requests, 17 CPU grants, 0 denies, 0 authorization bypasses");
-                            soc_log("PASS: PicoRV32 executed all 3 directions x 3 modes plus the eight-entry descriptor queue");
+                            soc_log("PASS HYBRID ACCESS: CPU START/PUSH needed no duplicate grants; one UART request received one CPU grant");
+                            soc_log("PASS: PicoRV32 executed all 3 directions x 3 modes, eight queued descriptors, and autonomous UART DMA");
                             complete_soc_test(1'b1,
-                                "SOC TEST PASSED: D01-D09 plus CPU-driven descriptor FIFO/scatter-gather Q01");
+                                "SOC TEST PASSED: D01-D09 + Q01 + autonomous peripheral P01");
                         end
                     end
 

@@ -137,6 +137,7 @@ module dma_mmu_axi_top #(
     logic [1:0] launch_request_mode;
     logic [7:0] launch_request_burst;
     logic launch_request_queued;
+    logic launch_request_requires_grant;
     logic [7:0] launch_request_id;
     logic scheduler_cfg_start;
     logic [AXI_ADDR_WIDTH-1:0] scheduler_cfg_src_vaddr;
@@ -158,6 +159,7 @@ module dma_mmu_axi_top #(
     logic control_busy;
 
     logic access_manual_enable;
+    logic periph_request_enable;
     logic access_grant_cmd;
     logic access_deny_cmd;
     logic access_clear_denied_cmd;
@@ -172,7 +174,10 @@ module dma_mmu_axi_top #(
     logic [1:0] access_request_mode;
     logic [7:0] access_request_burst;
     logic access_request_queued;
+    logic access_request_peripheral;
     logic [7:0] access_request_id;
+    logic periph_request_issued_q;
+    logic periph_launch_request;
 
     logic desc_push;
     logic [AXI_ADDR_WIDTH-1:0] desc_push_src;
@@ -283,6 +288,7 @@ module dma_mmu_axi_top #(
         .dma_done_irq_i(queue_active_q ? active_irq_q : 1'b1),
         .irq_o,
         .access_manual_enable_o(access_manual_enable),
+        .periph_request_enable_o(periph_request_enable),
         .access_grant_o(access_grant_cmd),
         .access_deny_o(access_deny_cmd),
         .access_clear_denied_o(access_clear_denied_cmd),
@@ -296,6 +302,7 @@ module dma_mmu_axi_top #(
         .access_request_mode_i(access_request_mode),
         .access_request_burst_i(access_request_burst),
         .access_request_queued_i(access_request_queued),
+        .access_request_peripheral_i(access_request_peripheral),
         .access_request_id_i(access_request_id),
         .desc_push_o(desc_push),
         .desc_src_addr_o(desc_push_src),
@@ -476,21 +483,63 @@ module dma_mmu_axi_top #(
         end
     end
 
-    assign launch_request = legacy_cfg_start || queue_launch_pending_q;
+    // An autonomous UART/RX request is generated only from real AXI-Stream
+    // data becoming valid.  The CPU pre-programs the legacy destination,
+    // length, mode, and burst template, but does not write START.  CPU START
+    // and queued descriptors have priority and are implicit grants.
+    assign periph_launch_request = periph_request_enable
+                                 && s_axis_periph_tvalid
+                                 && !periph_request_issued_q
+                                 && desc_queue_empty
+                                 && !queue_active_q
+                                 && !queue_launch_pending_q
+                                 && !legacy_cfg_start
+                                 && !dma_busy && !dma_done && !dma_fault
+                                 && !access_request_pending
+                                 && !access_grant_active;
+
+    assign launch_request = legacy_cfg_start || queue_launch_pending_q
+                          || periph_launch_request;
     assign launch_request_src = queue_active_q
                               ? active_src_q : legacy_cfg_src_vaddr;
     assign launch_request_dst = queue_active_q
                               ? active_dst_q : legacy_cfg_dst_vaddr;
     assign launch_request_len = queue_active_q
                               ? active_len_q : legacy_cfg_length_bytes;
-    assign launch_request_type = queue_active_q
-                               ? active_type_q : legacy_cfg_transfer_type;
+    assign launch_request_type = periph_launch_request
+                               ? 2'd1
+                               : (queue_active_q
+                                  ? active_type_q
+                                  : legacy_cfg_transfer_type);
     assign launch_request_mode = queue_active_q
                                ? active_mode_q : legacy_cfg_dma_mode;
     assign launch_request_burst = queue_active_q
                                 ? active_burst_q : legacy_cfg_burst_words;
     assign launch_request_queued = queue_active_q;
-    assign launch_request_id = queue_active_q ? active_id_q : 8'd0;
+    assign launch_request_requires_grant = periph_launch_request;
+    assign launch_request_id = periph_launch_request
+                             ? 8'hff
+                             : (queue_active_q ? active_id_q : 8'd0);
+
+    // One held AXI-Stream word may create at most one permission request.
+    // The latch clears after the accepted/denied request has finished and
+    // the peripheral has removed TVALID, or immediately when auto-trigger is
+    // disabled by software.
+    always_ff @(posedge aclk or negedge aresetn) begin
+        if (!aresetn) begin
+            periph_request_issued_q <= 1'b0;
+        end else begin
+            if (!periph_request_enable)
+                periph_request_issued_q <= 1'b0;
+            else if (periph_launch_request)
+                periph_request_issued_q <= 1'b1;
+            else if (!s_axis_periph_tvalid
+                     && !access_request_pending
+                     && !access_grant_active
+                     && !dma_busy)
+                periph_request_issued_q <= 1'b0;
+        end
+    end
 
     // A CPU-authorized launch boundary is safer than gating AXI VALID in the
     // middle of a transaction: DENY occurs before the scheduler, IOMMU, RAM,
@@ -507,6 +556,7 @@ module dma_mmu_axi_top #(
         .deny_i(access_deny_cmd),
         .clear_denied_i(access_clear_denied_cmd),
         .launch_valid_i(launch_request),
+        .launch_requires_grant_i(launch_request_requires_grant),
         .launch_src_i(launch_request_src),
         .launch_dst_i(launch_request_dst),
         .launch_len_i(launch_request_len),
@@ -535,6 +585,7 @@ module dma_mmu_axi_top #(
         .request_mode_o(access_request_mode),
         .request_burst_o(access_request_burst),
         .request_queued_o(access_request_queued),
+        .request_peripheral_o(access_request_peripheral),
         .request_id_o(access_request_id)
     );
 

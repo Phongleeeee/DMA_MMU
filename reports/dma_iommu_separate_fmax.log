@@ -8,24 +8,24 @@ CORE: DMA CORE
 Scope: scheduler + axi_cdma + axi_dma_rd + axi_dma_wr + internal axi_crossbar
 Sequential cells in scope: 1170
 Reference clock constraint : 6.667 ns (149.993 MHz)
-Worst internal slack       : 0.535 ns
-Equivalent critical period : 6.132 ns
-Estimated isolated Fmax    : 163.079 MHz
+Worst internal slack       : 0.349 ns
+Equivalent critical period : 6.318 ns
+Estimated isolated Fmax    : 158.278 MHz
 Logic levels               : 5
-Startpoint                 : dma_iommu_inst/cdma_inst/write_addr_reg_reg[0]/C
-Endpoint                   : dma_iommu_inst/cdma_inst/axi_cmd_input_cycle_count_reg_reg[3]/D
+Startpoint                 : dma_iommu_inst/cdma_inst/write_addr_reg_reg[1]/C
+Endpoint                   : dma_iommu_inst/cdma_inst/axi_cmd_output_cycle_count_reg_reg[5]/D
 Method: post-route register-to-register path constrained to this hierarchy.
 ------------------------------------------------------------
 CORE: IOMMU CORE
 Scope: dma_iommu_tlb including Page Table, TLB and pseudo-LRU
 Sequential cells in scope: 354
 Reference clock constraint : 6.667 ns (149.993 MHz)
-Worst internal slack       : 1.098 ns
-Equivalent critical period : 5.569 ns
-Estimated isolated Fmax    : 179.565 MHz
-Logic levels               : 6
-Startpoint                 : dma_iommu_inst/iommu_inst/req_vaddr_q_reg[15]/C
-Endpoint                   : dma_iommu_inst/iommu_inst/match_pt_hit_q_reg/D
+Worst internal slack       : 0.831 ns
+Equivalent critical period : 5.836 ns
+Estimated isolated Fmax    : 171.350 MHz
+Logic levels               : 7
+Startpoint                 : dma_iommu_inst/iommu_inst/req_vaddr_q_reg[14]/C
+Endpoint                   : dma_iommu_inst/iommu_inst/match_pt_index_q_reg[0]/D
 Method: post-route register-to-register path constrained to this hierarchy.
 ------------------------------------------------------------
 END OF SEPARATE FMAX REPORT

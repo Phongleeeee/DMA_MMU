@@ -1,4 +1,4 @@
 Unified PicoRV32 + DMA/IOMMU implementation
 Constraint period : 6.667 ns
-Post-route WNS    : 0.052 ns
-Estimated Fmax    : 151.172 MHz
+Post-route WNS    : 0.219 ns
+Estimated Fmax    : 155.087 MHz

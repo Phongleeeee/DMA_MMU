@@ -21,13 +21,13 @@ table entries for pages `0x4000` to `0x7000`.  It polls the real DMA status,
 rejects any IOMMU/DMA fault, compares every memory destination, and emits `P`
 only after all nine commands complete successfully.
 
-The firmware then enables manual DMA authorization at register `0x70`.
-Before each transfer, hardware holds the complete request and sets
-`ACCESS_STATUS.pending`.  PicoRV32 reads the requested addresses, byte count,
-direction, mode, queued flag, and ID.  It grants only the allowed page policy
-(M2M page 4 to 5, UART-to-memory page 6, memory-to-UART page 7); all other
-requests are denied before any AXI4 or AXI-Stream transaction.  The same check
-is repeated separately for all eight queued descriptors.
+CPU writes of `START` and descriptor `PUSH` are the authorization for D01-D09
+and Q01, so those commands execute without a redundant request/grant round
+trip.  After Q01, firmware runs P01: it enables UART autonomous request mode,
+the testbench sends physical UART bytes `E0..E7` without CPU `START`, hardware
+raises a request IRQ, and PicoRV32 reads the captured request before granting
+it.  RAM `0x6060..0x6067` is compared with the actual UART input.  A denial
+would stop before IOMMU/AXI activity with fault `0x70`.
 
 Before the DMA test matrix, firmware also programs the independent CPU-side
 MMU at `0x3000_0000`.  It creates executable/readable identity mappings for
@@ -40,9 +40,9 @@ The firmware then submits Q01: eight independent M2M descriptors (IDs
 `0x40..0x47`) to the hardware FIFO before allowing the queue to run.  It waits
 for eight real completions, verifies all eight scattered RAM destinations,
 checks FIFO completion order/byte counts, and emits UART marker `Q`.  Marker
-`P` is emitted only after both D01-D09 and Q01 pass.
+`P` is emitted only after D01-D09, Q01, and autonomous peripheral test P01 pass.
 
-UART markers `S`, `1..9`, `A/B/C`, `X/Y/Z`, `Q`, `P`, and `F` coordinate the
+UART markers `S`, `1..9`, `A/B/C`, `X/Y/Z`, `Q`, `R`, `V`, `P`, and `F` coordinate the
 firmware with the external self-checker.  They are phase/result handshakes,
 not replacement data: `tb_dma_mmu_picorv32_soc.sv` still drives real 8N1 RX
 frames and observes the real UART TX byte path.

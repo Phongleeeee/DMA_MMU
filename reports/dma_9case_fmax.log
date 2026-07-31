@@ -1,17 +1,17 @@
 D01-D09 POST-ROUTE FMAX MAPPING
 Device: xc7a35tcpg236-1
 Fmax is static for one implementation; traffic direction/mode changes latency and throughput, not the routed critical path.
-System Fmax=151.172 MHz | DMA-core Fmax=163.079 MHz | IOMMU-core Fmax=179.565 MHz
+System Fmax=155.087 MHz | DMA-core Fmax=158.278 MHz | IOMMU-core Fmax=171.350 MHz
 ------------------------------------------------------------
 ID  Direction  Mode            System MHz  DMA MHz  IOMMU MHz
-D01 M2M        BURST              151.172  163.079    179.565
-D02 M2M        CYCLE-STEALING     151.172  163.079    179.565
-D03 M2M        TRANSPARENT        151.172  163.079    179.565
-D04 S2M        BURST              151.172  163.079    179.565
-D05 S2M        CYCLE-STEALING     151.172  163.079    179.565
-D06 S2M        TRANSPARENT        151.172  163.079    179.565
-D07 M2S        BURST              151.172  163.079    179.565
-D08 M2S        CYCLE-STEALING     151.172  163.079    179.565
-D09 M2S        TRANSPARENT        151.172  163.079    179.565
+D01 M2M        BURST              155.087  158.278    171.350
+D02 M2M        CYCLE-STEALING     155.087  158.278    171.350
+D03 M2M        TRANSPARENT        155.087  158.278    171.350
+D04 S2M        BURST              155.087  158.278    171.350
+D05 S2M        CYCLE-STEALING     155.087  158.278    171.350
+D06 S2M        TRANSPARENT        155.087  158.278    171.350
+D07 M2S        BURST              155.087  158.278    171.350
+D08 M2S        CYCLE-STEALING     155.087  158.278    171.350
+D09 M2S        TRANSPARENT        155.087  158.278    171.350
 ------------------------------------------------------------
 Use dma_throughput.log for per-case cycles and MB/s.

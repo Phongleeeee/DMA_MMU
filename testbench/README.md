@@ -13,11 +13,14 @@
   Q02 injects an IOMMU permission fault in the middle of a queue and checks
   stop-on-error plus preservation/flush of the remaining descriptor.
 - `tb_dma_mmu_picorv32_soc.sv`: runs the compiled PicoRV32 firmware and checks
-  all nine direction/mode combinations end to end.  It drives 24 real 8N1
+  all nine direction/mode combinations end to end.  It drives 32 real 8N1
   bytes into `uart_rx_i`, checks all six UART-to-memory RAM words, checks every
   byte of all three memory-to-UART outputs, and compares all three M2M copies.
   It also verifies the CPU-driven eight-descriptor Q01 by reading all eight
-  non-contiguous RAM destinations and the final completion state.
+  non-contiguous RAM destinations and the final completion state.  P01 then
+  proves the hybrid access policy: UART autonomously supplies `E0..E7`, raises
+  one access IRQ, waits for one CPU GRANT, and only then writes two real words
+  to RAM; ordinary CPU `START/PUSH` commands issue no duplicate requests.
 - `tb_dma_iommu_picorv32_unified.sv`: runs both test environments and passes
   only when both component groups pass.
 

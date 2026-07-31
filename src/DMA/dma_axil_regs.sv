@@ -46,10 +46,11 @@ module dma_axil_regs #(
     input  logic                         dma_done_irq_i,
     output logic                         irq_o,
 
-    // CPU/DMA access authorization.  Manual mode is disabled after reset so
-    // existing firmware remains fully compatible.  In manual mode software
-    // inspects the captured request and explicitly grants or denies it.
+    // Autonomous-peripheral DMA authorization.  Both controls reset low for
+    // backward compatibility.  CPU START/PUSH commands are implicit grants;
+    // only an enabled peripheral trigger can require explicit GRANT/DENY.
     output logic                         access_manual_enable_o,
+    output logic                         periph_request_enable_o,
     output logic                         access_grant_o,
     output logic                         access_deny_o,
     output logic                         access_clear_denied_o,
@@ -63,6 +64,7 @@ module dma_axil_regs #(
     input  logic [1:0]                   access_request_mode_i,
     input  logic [7:0]                   access_request_burst_i,
     input  logic                         access_request_queued_i,
+    input  logic                         access_request_peripheral_i,
     input  logic [7:0]                   access_request_id_i,
 
     // Descriptor queue programming interface.  Software first writes the
@@ -161,6 +163,7 @@ module dma_axil_regs #(
     logic [7:0] fault_code_sticky_q;
     logic queue_overflow_sticky_q;
     logic access_manual_enable_q;
+    logic periph_request_enable_q;
 
     logic [31:0] src_reg_q;
     logic [31:0] dst_reg_q;
@@ -224,8 +227,13 @@ module dma_axil_regs #(
         pt_write_perm_o = pt_flags_reg_q[2];
 
         access_manual_enable_o = access_manual_enable_q;
-        irq_o = irq_enable_q
-              && (irq_pending_q || access_request_pending_i);
+        periph_request_enable_o = periph_request_enable_q;
+        // An autonomous request must always wake the CPU; otherwise disabling
+        // the normal DONE/FAULT interrupt could deadlock a peripheral holding
+        // AXI-Stream TVALID while it waits for GRANT.  irq_enable_q continues
+        // to mask only completion/fault interrupts.
+        irq_o = access_request_pending_i
+              || (irq_enable_q && irq_pending_q);
     end
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -256,6 +264,7 @@ module dma_axil_regs #(
             fault_code_sticky_q <= '0;
             queue_overflow_sticky_q <= 1'b0;
             access_manual_enable_q <= 1'b0;
+            periph_request_enable_q <= 1'b0;
             src_reg_q <= '0;
             dst_reg_q <= '0;
             length_reg_q <= '0;
@@ -386,8 +395,10 @@ module dma_axil_regs #(
                             completion_pop_o <= 1'b1;
                     end
                     REG_ACCESS_CTRL: begin
-                        if (wstrb_q[0])
+                        if (wstrb_q[0]) begin
                             access_manual_enable_q <= wdata_q[0];
+                            periph_request_enable_q <= wdata_q[1];
+                        end
                     end
                     REG_ACCESS_CMD: begin
                         if (wstrb_q[0]) begin
@@ -458,9 +469,11 @@ module dma_axil_regs #(
                     REG_COMP_POP: s_axil_rdata <= 32'd0;
                     REG_COMP_TOTAL: s_axil_rdata <= completion_total_i;
                     REG_ACCESS_CTRL:
-                        s_axil_rdata <= {31'd0, access_manual_enable_q};
+                        s_axil_rdata <= {30'd0, periph_request_enable_q,
+                                         access_manual_enable_q};
                     REG_ACCESS_STATUS:
-                        s_axil_rdata <= {16'd0, access_request_id_i,
+                        s_axil_rdata <= {15'd0, access_request_peripheral_i,
+                                         access_request_id_i,
                                          access_request_mode_i,
                                          access_request_type_i,
                                          access_request_queued_i,
