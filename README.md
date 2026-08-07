@@ -53,6 +53,37 @@ real self-checking PASS/FAIL result over UART.
 - Architecture and register map: `docs/SYSTOLIC_ARRAY_GUIDE.md`
 - End-to-end result: `reports/systolic_soc_test.log`
 
+## Run-time multi-image VC707 pipeline
+
+The `UART Image Batch` target accepts any number of images after the FPGA is
+programmed. Four frames are resident in BRAM at a time and the host
+automatically sends subsequent batches without rebuilding or resetting the
+FPGA. PNG/JPG/BMP/TIFF files keep their original resolution up to 128x128. The PC application only
+converts them to grayscale and pads the right/bottom edges to a multiple of
+four.  It does not resize them to 64x64.
+
+The verified path for every frame is:
+
+```text
+PC UART -> DMA Stream-to-Memory -> AXI4 RAM
+AXI4 RAM -> DMA Memory-to-Memory -> work RAM
+work RAM -> DMA Memory-to-Stream -> 4x4 systolic array
+systolic -> DMA Stream-to-Memory -> output RAM
+output RAM -> DMA Memory-to-Stream -> UART -> PC
+```
+
+- Guide and RAM/protocol map: `docs/UART_MULTI_IMAGE_BATCH.md`
+- Open/recreate project: `OPEN_VC707_UART_IMAGE_BATCH_PROJECT.cmd`
+- Build firmware/project/bitstream: `BUILD_VC707_UART_IMAGE_BATCH_BITSTREAM.cmd`
+- Start COM5 host application: `RUN_UART_IMAGE_BATCH_COM5.cmd`
+- Self-checking result: `reports/uart_image_batch_soc_test.log`
+- Output artifacts: `reports/uart_batch_output/<timestamp>/` as PNG, BIN,
+  HEX and TXT for every input/output frame.
+
+The component regression remains separate and checks all nine combinations
+of M2M/S2M/M2S with Burst/Cycle-Stealing/Transparent.  The image pipeline uses
+Burst because sustained image payload is its intended high-throughput case.
+
 ## Two independent address-translation domains
 
 The SoC deliberately contains two different translation blocks.  The new

@@ -116,6 +116,7 @@ set simulation_files [list \
     [file join $root_dir "testbench/tb_systolic_accel_axil_axis.sv"] \
     [file join $root_dir "testbench/tb_soc_systolic_demo.sv"] \
     [file join $root_dir "testbench/tb_soc_systolic_image_dma.sv"] \
+    [file join $root_dir "testbench/tb_soc_uart_image_batch.sv"] \
 ]
 add_files -fileset sim_1 -norecurse $simulation_files
 foreach f $simulation_files {

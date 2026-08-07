@@ -1,0 +1,23 @@
+VC707 UART MULTI-IMAGE BITSTREAM STATUS
+========================================
+
+Firmware build       : PASS (ELF32 RISC-V RV32I, BIN and HEX generated)
+Host image packer     : PASS (7x5 input preserved and padded to 8x8/64 bytes)
+Full SoC XSim         : PASS (two independent frames)
+DMA directions        : PASS (S2M, M2M, M2S in the image data path)
+Nine DMA combinations : PASS in reports/dma_edge_cases.log (D01-D09)
+Vivado license        : PASS (Vivado System Edition; explicit local license path)
+Synthesis             : PASS (0 errors, 0 critical warnings; 2026-08-07)
+Synthesis checkpoint  : build/vivado/vc707_uart_image_batch_license_verify/
+                        DMA_IOMMU_PicoRV32_VC707_UART_Image_Batch.runs/synth_1/
+                        dma_mmu_picorv32_vc707_top.dcp
+Implementation        : PASS (0 errors, 0 critical warnings; 2026-08-07)
+Timing                : PASS at 149.993 MHz (WNS +0.368 ns)
+Utilization           : 9,137 LUT; 8,514 FF; 64 BRAM tiles; 16 DSP
+Bitstream             : PASS
+Bitstream path        : bitstream/DMA_IOMMU_PicoRV32_VC707_UART_Image_Batch.bit
+Bitstream SHA-256     : 31878842B3492C54C778E79D56A12BC804551F6EBAD9D6C8EFE58E02E5F46397
+
+The earlier license failure was caused by a redirected batch-process user
+environment, which hid the installed license. The launch helpers now export
+%APPDATA%\XilinxLicense\vivado2018IPs.lic explicitly when that file exists.

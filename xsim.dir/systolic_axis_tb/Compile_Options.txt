@@ -1,1 +1,0 @@
--debug "typical" "tb_systolic_accel_axil_axis" -s "systolic_axis_tb" 

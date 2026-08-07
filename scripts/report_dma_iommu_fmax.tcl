@@ -23,16 +23,34 @@ if {![file exists $xpr_file]} {
     open_project $xpr_file
 }
 
-source [file join $script_dir "ensure_descriptor_queue_sources.tcl"]
-ensure_descriptor_queue_sources $root_dir
+# Do not call ensure_descriptor_queue_sources here.  That helper writes file
+# properties and updates compile order, which can mark a perfectly valid
+# routed implementation as NEEDS_REFRESH.  Project creation/implementation
+# scripts already perform that source-maintenance step; this script must be
+# read-only with respect to the implemented netlist.
 
 set impl_status [get_property STATUS [get_runs impl_1]]
 set impl_refresh [get_property NEEDS_REFRESH [get_runs impl_1]]
 if {$impl_refresh || ![string match "*Complete*" $impl_status]} {
     puts "Implementation is not current; running unified implementation first."
-    source [file join $script_dir "run_unified_implementation.tcl"]
-    # run_unified_implementation.tcl generates this report at its end.
-    return
+    set impl_script_failed [catch {
+        source [file join $script_dir "run_unified_implementation.tcl"]
+    } impl_script_message]
+    # A routed checkpoint is still valid for per-hierarchy Fmax extraction
+    # when the whole SoC misses its requested clock.  The implementation
+    # helper intentionally raises an error for negative system WNS; do not
+    # let that suppress the DMA/IOMMU scoped reports.
+    set impl_status [get_property STATUS [get_runs impl_1]]
+    if {![string match "*Complete*" $impl_status]} {
+        error "Unified implementation did not complete: $impl_script_message"
+    }
+    if {$impl_script_failed} {
+        puts "WARNING: whole-system timing check reported: $impl_script_message"
+        puts "Continuing with DMA/IOMMU scoped timing from the completed routed checkpoint."
+    } else {
+        # A timing-clean run invokes this report at the end of the helper.
+        return
+    }
 }
 open_run impl_1
 

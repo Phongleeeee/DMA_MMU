@@ -1,0 +1,31 @@
+DMA-ONLY FMAX SUMMARY
+Source: post-route register-to-register timing in the current unified SoC
+Device: xc7a35tcpg236-1 (Artix-7)
+
+DMA scope:
+  dma_axi_scheduler + axi_cdma + axi_dma_rd + axi_dma_wr
+  + internal axi_crossbar + M2S byte counter
+Excluded:
+  IOMMU, PicoRV32, CPU-side MMU, UART, RAM, system crossbar, Systolic
+
+Reference constraint : 6.667 ns = 149.993 MHz
+DMA internal slack   : +0.023 ns
+DMA critical period  : 6.667 - 0.023 = 6.644 ns
+DMA estimated Fmax   : 1000 / 6.644 = 150.512 MHz
+DMA logic levels     : 5
+DMA sequential cells : 1186
+
+Result: the DMA hierarchy itself meets the 149.993 MHz target.
+
+Context only:
+- IOMMU internal Fmax : 155.111 MHz
+- Whole-system Fmax   : 129.032 MHz
+- Whole-system WNS    : -1.083 ns; the failing path is inside Systolic,
+  not inside the DMA hierarchy.
+
+This is a post-route scoped estimate in the physical context of the full SoC,
+not a separate out-of-context DMA implementation.
+
+Detailed sources:
+- C:/rtl/rtl/Project_Vivado/reports/dma_iommu_separate_fmax.log
+- C:/rtl/rtl/Project_Vivado/reports/dma_core_internal_timing.rpt

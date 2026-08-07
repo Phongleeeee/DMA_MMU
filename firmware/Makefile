@@ -42,6 +42,7 @@ LDFLAGS := -T "$(LINKER)" -Wl,--gc-sections -Wl,--build-id=none
 
 .PHONY: all vc707 image-demo vc707-image-demo systolic-demo \
         systolic-image-dma vc707-systolic-image-dma \
+        uart-image-batch vc707-uart-image-batch \
         vc707-systolic-demo verify clean clean-vc707 clean-image-demo \
         clean-vc707-image-demo clean-systolic-demo \
         clean-vc707-systolic-demo clean-systolic-image-dma \
@@ -79,6 +80,16 @@ systolic-image-dma:
 vc707-systolic-image-dma:
 	@"$(MAKE)" PROGRAM=soc_systolic_image_dma BUILD_DIR=build/vc707_systolic_image_dma FW_DEFINES=-DSOC_UART_DIVIDER=1300u RAM_WORDS=65536 all
 	@$(PYTHON) "$(SYSTOLIC_IMAGE_PACKER)" --firmware "build/vc707_systolic_image_dma/soc_systolic_image_dma.bin" --image "$(SYSTOLIC_IMAGE_SOURCE)" --output "build/vc707_systolic_image_dma/soc_systolic_image_dma_with_image.hex" --asset-dir "build/vc707_systolic_image_dma/assets" --ram-bytes 262144
+
+# Dynamic multi-image UART target.  Only firmware is initialized in BRAM;
+# image pixels arrive at run time through UART RX and DMA S2M.
+uart-image-batch:
+	@"$(MAKE)" PROGRAM=soc_uart_image_batch BUILD_DIR=build/uart_image_batch clean
+	@"$(MAKE)" PROGRAM=soc_uart_image_batch BUILD_DIR=build/uart_image_batch LINKER=linker_uart_batch.ld FW_DEFINES=-DSOC_UART_DIVIDER=32u RAM_WORDS=65536 all
+
+vc707-uart-image-batch:
+	@"$(MAKE)" PROGRAM=soc_uart_image_batch BUILD_DIR=build/vc707_uart_image_batch clean
+	@"$(MAKE)" PROGRAM=soc_uart_image_batch BUILD_DIR=build/vc707_uart_image_batch LINKER=linker_uart_batch.ld FW_DEFINES=-DSOC_UART_DIVIDER=1300u RAM_WORDS=65536 all
 
 check-tools:
 	@"$(CXX)" --version >nul
@@ -149,3 +160,5 @@ help:
 	@echo make vc707-systolic-demo - Build 150-MHz VC707 4x4 matrix demo
 	@echo make systolic-image-dma       - Build 256-KiB image/DMA/systolic simulation image
 	@echo make vc707-systolic-image-dma - Build 256-KiB VC707 image/DMA/systolic image
+	@echo make uart-image-batch       - Build dynamic multi-image simulation firmware
+	@echo make vc707-uart-image-batch - Build dynamic multi-image VC707 firmware

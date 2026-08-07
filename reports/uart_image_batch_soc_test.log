@@ -1,0 +1,11 @@
+UPLOAD PASS frame=101 original=7x5 padded=8x8 bytes=64 crc=e8c056ee
+UPLOAD PASS frame=202 original=8x8 padded=8x8 bytes=64 crc=977abb44
+OUTPUT PASS frame=101 original=7x5 bytes=64 crc=42014aa9
+OUTPUT PASS frame=202 original=8x8 bytes=64 crc=5ea23c4b
+UPLOAD PASS frame=303 original=7x5 padded=8x8 bytes=64 crc=e8c056ee
+OUTPUT PASS frame=303 original=7x5 bytes=64 crc=42014aa9
+SECOND BATCH RESYNC PASS: ignored injected byte 00 before UPL1
+MULTI-IMAGE UART/DMA/SYSTOLIC SOC TEST PASSED
+Frames=2; UART RX -> DMA S2M -> RAM -> DMA M2M -> RAM
+RAM -> DMA M2S -> Systolic -> DMA S2M -> RAM -> DMA M2S -> UART TX
+DMA directions exercised: S2M, M2M, M2S; image mode: BURST

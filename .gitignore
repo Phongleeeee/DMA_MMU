@@ -1,8 +1,10 @@
 # Vivado generated project data
 .Xil/
+.vivado_user/
 build/vivado/
 vivado_unified_project/
 archive/
+xsim.dir/
 
 # Vivado generated directories (wherever they appear)
 *.cache/
@@ -35,11 +37,21 @@ reports/**/*.dcp
 
 # Local Vivado runtime marker
 dfx_runtime.txt
+xlicdiag.rpt
 
 # Document render/QA intermediates and Office lock files
 docs/_qa*
+docs/_dma_report_work/
 docs/~$*
 tmp/
+__pycache__/
+*.pyc
+
+# Local image batches and generated receive results
+firmware/images/uart_batch_input/*
+!firmware/images/uart_batch_input/README.txt
+firmware/images/uart_batch_128/
+reports/uart_batch_output/
 
 # Firmware compiler intermediates; keep firmware/build/soc_demo.hex
 firmware/build/*.elf

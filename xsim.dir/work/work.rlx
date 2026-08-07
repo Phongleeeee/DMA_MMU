@@ -1,7 +1,0 @@
-0.7
-2020.2
-May 22 2025
-00:13:55
-C:/rtl/rtl/Project_Vivado/src/Systolic/systolic_accel_axil_axis.sv,1785904705,systemVerilog,,C:/rtl/rtl/Project_Vivado/testbench/tb_systolic_accel_axil_axis.sv,,systolic_accel_axil_axis,,,,,,,,
-C:/rtl/rtl/Project_Vivado/src/Systolic/systolic_matmul_4x4.sv,1785831723,systemVerilog,,C:/rtl/rtl/Project_Vivado/src/Systolic/systolic_accel_axil_axis.sv,,systolic_matmul_4x4,,,,,,,,
-C:/rtl/rtl/Project_Vivado/testbench/tb_systolic_accel_axil_axis.sv,1785905168,systemVerilog,,,,tb_systolic_accel_axil_axis,,,,,,,,

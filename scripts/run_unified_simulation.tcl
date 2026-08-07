@@ -30,5 +30,8 @@ set_property xsim.simulate.runtime {2 ms} [get_filesets sim_1]
 update_compile_order -fileset sim_1
 
 launch_simulation
-run all
+# xsim.simulate.runtime above makes launch_simulation run the complete 2 ms
+# regression.  Calling `run all` again after the testbench has executed
+# $finish leaves some Vivado batch sessions waiting indefinitely, preventing
+# the timing-report step that follows this script.
 puts "Unified simulation finished. Check Project_Vivado/reports/unified_verification.log."

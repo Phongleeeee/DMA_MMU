@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#172033"/>
+    </marker>
+    <marker id="arrowBlue" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#1f5b87"/>
+    </marker>
+    <style>
+      .title{font:700 32px Arial,sans-serif;fill:#14213d}.lane{font:700 18px Arial,sans-serif;fill:#39546a}
+      .box{fill:#eef6ff;stroke:#163b65;stroke-width:3;rx:12}.dma{fill:#e7f2ff;stroke:#163b65;stroke-width:4;rx:14}
+      .accel{fill:#fff1d6;stroke:#c66a00;stroke-width:4;rx:14}.bus{fill:#e7eef5;stroke:#26384d;stroke-width:3;rx:10}
+      .label{font:700 24px Arial,sans-serif;fill:#101827}.sub{font:16px Arial,sans-serif;fill:#26384d}
+      .small{font:700 16px Arial,sans-serif;fill:#152233}.data{stroke:#172033;stroke-width:4;fill:none;marker-end:url(#arrow)}
+      .data2{stroke:#172033;stroke-width:4;fill:none;marker-start:url(#arrow);marker-end:url(#arrow)}
+      .ctrl{stroke:#1f5b87;stroke-width:3;stroke-dasharray:10 7;fill:none;marker-end:url(#arrowBlue)}
+      .irq{stroke:#a43d3d;stroke-width:3;stroke-dasharray:7 6;fill:none;marker-end:url(#arrow)}
+    </style>
+  </defs>
+
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <text x="800" y="54" text-anchor="middle" class="title">KIẾN TRÚC TỔNG THỂ SoC PicoRV32 – DMA – IOMMU – SYSTOLIC – UART</text>
+  <line x1="45" y1="82" x2="1555" y2="82" stroke="#b9c6d2" stroke-width="2"/>
+  <text x="42" y="126" class="lane">CONTROL PLANE</text>
+  <text x="42" y="422" class="lane">MEMORY / DATA PLANE</text>
+
+  <!-- CPU -->
+  <rect x="100" y="145" width="260" height="120" class="box"/>
+  <text x="230" y="198" text-anchor="middle" class="label">PicoRV32 CPU</text>
+  <text x="230" y="230" text-anchor="middle" class="sub">Chạy firmware và cấu hình hệ thống</text>
+
+  <!-- DMA -->
+  <rect x="510" y="465" width="410" height="300" class="dma"/>
+  <text x="715" y="510" text-anchor="middle" class="label">DMA SUBSYSTEM</text>
+  <rect x="545" y="535" width="340" height="58" class="box"/>
+  <text x="715" y="571" text-anchor="middle" class="small">DMA Controller / Scheduler</text>
+  <rect x="545" y="610" width="340" height="58" class="box"/>
+  <text x="715" y="646" text-anchor="middle" class="small">DMA-side IOMMU</text>
+  <rect x="545" y="685" width="340" height="58" class="box"/>
+  <text x="715" y="721" text-anchor="middle" class="small">M2M · M2S · S2M Engines</text>
+
+  <!-- Systolic -->
+  <rect x="1050" y="430" width="300" height="175" class="accel"/>
+  <text x="1200" y="485" text-anchor="middle" class="label">SYSTOLIC ARRAY 4×4</text>
+  <text x="1200" y="520" text-anchor="middle" class="sub">Bộ gia tốc nhân ma trận</text>
+  <text x="1200" y="550" text-anchor="middle" class="sub">AXI4-Lite control · AXI-Stream data</text>
+
+  <!-- UART -->
+  <rect x="1050" y="675" width="300" height="130" class="box"/>
+  <text x="1200" y="728" text-anchor="middle" class="label">UART</text>
+  <text x="1200" y="763" text-anchor="middle" class="sub">AXI4-Lite control · AXI-Stream DMA</text>
+  <rect x="1420" y="700" width="135" height="90" class="box"/>
+  <text x="1487" y="753" text-anchor="middle" class="small">PC / HOST</text>
+
+  <!-- AXI bus and memory -->
+  <rect x="100" y="330" width="820" height="85" class="bus"/>
+  <text x="510" y="382" text-anchor="middle" class="label">SYSTEM AXI INTERCONNECT / CROSSBAR</text>
+  <rect x="105" y="590" width="285" height="130" class="box"/>
+  <text x="247" y="647" text-anchor="middle" class="label">AXI RAM / BRAM</text>
+  <text x="247" y="681" text-anchor="middle" class="sub">Firmware và vùng dữ liệu</text>
+
+  <!-- Main memory mapped paths -->
+  <path d="M230 265 L230 330" class="data2"/>
+  <text x="246" y="307" class="small">AXI4</text>
+  <path d="M247 590 L247 415" class="data2"/>
+  <text x="264" y="520" class="small">AXI4-Full</text>
+  <path d="M620 465 L620 415" class="data2"/>
+  <text x="640" y="450" class="small">AXI4-Full Master</text>
+
+  <!-- AXI-Lite control, branches end at real slaves -->
+  <path d="M360 175 L970 175" stroke="#1f5b87" stroke-width="3" stroke-dasharray="10 7" fill="none"/>
+  <text x="650" y="160" text-anchor="middle" class="small">AXI4-Lite Control</text>
+  <path d="M715 175 L715 465" class="ctrl"/>
+  <path d="M970 175 L1380 175 L1380 390 L1200 390 L1200 430" class="ctrl"/>
+  <path d="M1380 390 L1380 650 L1200 650 L1200 675" class="ctrl"/>
+
+  <!-- Interrupt -->
+  <path d="M545 515 L430 515 L430 240 L360 240" class="irq"/>
+  <text x="438" y="497" class="small" fill="#a43d3d">IRQ: DONE / FAULT / REQUEST</text>
+
+  <!-- Separate AXI-Stream branches -->
+  <path d="M920 545 L1050 545" class="data2"/>
+  <text x="985" y="525" text-anchor="middle" class="small">AXI-Stream IN / OUT</text>
+  <path d="M920 735 L1050 735" class="data2"/>
+  <text x="985" y="714" text-anchor="middle" class="small">AXI-Stream M2S / S2M</text>
+  <path d="M1350 745 L1420 745" class="data2"/>
+  <text x="1385" y="725" text-anchor="middle" class="small">TX / RX</text>
+
+  <!-- Legend -->
+  <line x1="100" y1="850" x2="155" y2="850" class="data"/><text x="170" y="856" class="sub">Đường dữ liệu AXI4/AXI-Stream</text>
+  <line x1="470" y1="850" x2="525" y2="850" class="ctrl"/><text x="540" y="856" class="sub">Đường điều khiển AXI4-Lite</text>
+  <line x1="850" y1="850" x2="905" y2="850" class="irq"/><text x="920" y="856" class="sub">Ngắt trạng thái về CPU</text>
+</svg>

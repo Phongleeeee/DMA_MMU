@@ -1,0 +1,31 @@
+DMA READ/WRITE SPEED SUMMARY
+Generated from real D01-D09 RTL simulation counters in dma_throughput.log
+Simulation clock: 149.993 MHz | Data width: 32 bits
+Ideal raw DMA endpoint reference: 1 word/clock = 599.970 MB/s per direction
+
+Important definitions:
+- DMA command: payload divided by cfg_start-to-done time (control + IOMMU + engine latency).
+- AXI READ full: payload divided by AR-handshake-to-final-R-handshake time.
+- AXI WRITE full: payload divided by AW-handshake-to-B-response time.
+- The 599.970 MB/s standalone number is the ideal one-word/clock reference, not a separate routed bus transaction.
+
+ID   DIRECTION  MODE             DMA COMMAND   AXI READ FULL   AXI WRITE FULL
+                                  (MB/s)         (MB/s)          (MB/s)
+D01  M2M        BURST             119.994        436.342         266.653
+D02  M2M        CYCLE-STEAL        24.741         29.089          27.906
+D03  M2M        TRANSPARENT        25.667         30.378          29.089
+D04  S2M        BURST             137.136          0.000         282.339
+D05  S2M        CYCLE-STEAL        35.819          0.000          41.377
+D06  S2M        TRANSPARENT        35.819          0.000          41.377
+D07  M2S        BURST             171.420        436.342           0.000
+D08  M2S        CYCLE-STEAL        38.093         44.034           0.000
+D09  M2S        TRANSPARENT        40.334         47.056           0.000
+
+Interpretation:
+- Burst is fastest because it uses one 8-beat AXI transaction for 32 bytes.
+- Cycle-Stealing deliberately releases the bus between beats.
+- Transparent deliberately waits while the CPU bus is busy.
+- A zero AXI column means that direction does not use that AXI channel
+  (for example S2M reads from AXI-Stream and only writes AXI memory).
+
+Source of truth: C:/rtl/rtl/Project_Vivado/reports/dma_throughput.log
