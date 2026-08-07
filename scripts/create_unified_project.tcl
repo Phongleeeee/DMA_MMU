@@ -42,6 +42,8 @@ set design_files [list \
     [file join $root_dir "src/AXI/axi_ram.v"] \
     [file join $root_dir "src/UART/simpleuart_dma.sv"] \
     [file join $root_dir "src/UART/uart_axil_axis.sv"] \
+    [file join $root_dir "src/Systolic/systolic_matmul_4x4.sv"] \
+    [file join $root_dir "src/Systolic/systolic_accel_axil_axis.sv"] \
     [file join $root_dir "src/SoC/dma_mmu_axi_top.sv"] \
     [file join $root_dir "src/SoC/dma_mmu_picorv32_soc.sv"] \
 ]
@@ -75,6 +77,7 @@ set simulation_files [list \
     [file join $root_dir "testbench/tb_dma_mmu_picorv32_soc.sv"] \
     [file join $root_dir "testbench/tb_picorv32_cpu_mmu.sv"] \
     [file join $root_dir "testbench/tb_dma_iommu_picorv32_unified.sv"] \
+    [file join $root_dir "testbench/tb_uart_file_to_memory.sv"] \
 ]
 add_files -fileset sim_1 -norecurse $simulation_files
 foreach f $simulation_files {

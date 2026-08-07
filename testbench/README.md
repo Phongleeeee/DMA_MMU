@@ -1,5 +1,25 @@
 # Self-checking verification
 
+## UART 50 KiB file-to-memory regression
+
+`tb_uart_file_to_memory.sv` sends every byte of
+`testdata/uart_input_50k.txt` as a physical 8N1 UART frame. The verified path
+is UART RX -> AXI4-Stream -> DMA/IOMMU -> AXI4-Full -> AXI RAM. It compares
+all 51,200 destination bytes and checks UART overrun, AXI byte counts,
+checksums, burst statistics, latency, and throughput.
+
+Generate and run it with:
+
+```powershell
+python scripts/generate_uart_50k_testfile.py
+```
+
+```tcl
+source {C:/rtl/rtl/Project_Vivado/scripts/run_uart_file_transfer.tcl}
+```
+
+The human-readable result is `reports/uart_file_to_memory_50k.log`.
+
 - `tb_dma_mmu_axi_top.sv`: component-level regression that drives real RAM,
   AXI4, AXI-Stream, scheduler, and IOMMU handshakes.  It checks all nine DMA
   direction/mode combinations (D01-D09), records cycles/MB/s/burst lengths,

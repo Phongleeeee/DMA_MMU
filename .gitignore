@@ -44,3 +44,5 @@ tmp/
 # Firmware compiler intermediates; keep firmware/build/soc_demo.hex
 firmware/build/*.elf
 firmware/build/*.bin
+firmware/build/**/*.elf
+firmware/build/**/*.bin

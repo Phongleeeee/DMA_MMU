@@ -1,15 +1,25 @@
-DMA STANDALONE VS DMA+IOMMU+AXI THROUGHPUT REPORT
+DMA AND AXI BUS THROUGHPUT REPORT
 Clock used by this behavioral benchmark: 149.993 MHz
-[A] DMA standalone is the ideal raw datapath reference: one 32-bit word/clock, no AXI/IOMMU wait.
-[B] DMA+IOMMU+AXI is measured from cfg_start to done and includes all protocol/control latency.
+[A] DMA standalone is the ideal raw datapath reference: one 32-bit word/clock, no bus/control wait.
+[B] Current DMA subsystem is measured from cfg_start to done and includes all protocol/control latency.
+CPU-side MMU is not in the DMA data path; its cost is reported separately in cpu_mmu_throughput.log.
 [C] AXI full-transaction speed includes AR-to-last-R or AW-to-B; active-beat speed is diagnostic only.
 MB/s uses decimal MB. Maximum of a 32-bit bus at 149.993 MHz is 599.970 MB/s per direction.
+FORMULAS (f_MHz is the clock frequency in MHz):
+  Time(s) = cycles/(f_MHz*1,000,000)
+  Throughput(MB/s) = bytes/time/1,000,000 = bytes*f_MHz/cycles
+  Ideal one-beat throughput = (DATA_WIDTH/8)*f_MHz = 4*149.993 = 599.970 MB/s
+  Bus utilization(%) = 100*transferred_bytes/(active_cycles*bytes_per_beat)
+  Burst: C_total=C_fixed+C_address_setup+C_AXI_protocol+C_data_beats.
+  Cycle-Stealing: C_total=C_fixed+C_address_setup+C_active+C_release_gap+C_protocol.
+  Transparent: C_total=C_fixed+C_address_setup+C_active+C_CPU_busy_wait+C_protocol.
+  AXI read full cycles: AR handshake -> final R handshake; AXI write full cycles: AW handshake -> B handshake.
 ------------------------------------------------------------
 TEST: D01 M2M / BURST
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: READ=599.970 MB/s, WRITE=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 40 cycles, effective=119.994 MB/s, reduction_vs_DMA_only=80.00%
     Source endpoint active span: bytes=32 cycles=8, instantaneous=599.970 MB/s
     Destination endpoint active span: bytes=32 cycles=8, instantaneous=599.970 MB/s
@@ -24,9 +34,9 @@ Payload=32 bytes | clock=149.993 MHz
 ------------------------------------------------------------
 TEST: D05 S2M / CYCLE-STEALING
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: STREAM-IN=599.970 MB/s, MEMORY-WRITE=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 134 cycles, effective=35.819 MB/s, reduction_vs_DMA_only=94.03%
     Source endpoint active span: bytes=32 cycles=113, instantaneous=42.476 MB/s
     Destination endpoint active span: bytes=32 cycles=113, instantaneous=42.476 MB/s
@@ -41,9 +51,9 @@ Payload=32 bytes | clock=149.993 MHz
 ------------------------------------------------------------
 TEST: D09 M2S / TRANSPARENT
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: MEMORY-READ=599.970 MB/s, STREAM-OUT=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 119 cycles, effective=40.334 MB/s, reduction_vs_DMA_only=93.28%
     Source endpoint active span: bytes=32 cycles=99, instantaneous=48.482 MB/s
     Destination endpoint active span: bytes=32 cycles=99, instantaneous=48.482 MB/s
@@ -58,9 +68,9 @@ Payload=32 bytes | clock=149.993 MHz
 ------------------------------------------------------------
 TEST: D02 M2M / CYCLE-STEALING
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: READ=599.970 MB/s, WRITE=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 194 cycles, effective=24.741 MB/s, reduction_vs_DMA_only=95.88%
     Source endpoint active span: bytes=32 cycles=162, instantaneous=29.628 MB/s
     Destination endpoint active span: bytes=32 cycles=162, instantaneous=29.628 MB/s
@@ -75,9 +85,9 @@ Payload=32 bytes | clock=149.993 MHz
 ------------------------------------------------------------
 TEST: D03 M2M / TRANSPARENT
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: READ=599.970 MB/s, WRITE=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 187 cycles, effective=25.667 MB/s, reduction_vs_DMA_only=95.72%
     Source endpoint active span: bytes=32 cycles=155, instantaneous=30.966 MB/s
     Destination endpoint active span: bytes=32 cycles=155, instantaneous=30.966 MB/s
@@ -92,9 +102,9 @@ Payload=32 bytes | clock=149.993 MHz
 ------------------------------------------------------------
 TEST: D04 S2M / BURST
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: STREAM-IN=599.970 MB/s, MEMORY-WRITE=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 35 cycles, effective=137.136 MB/s, reduction_vs_DMA_only=77.14%
     Source endpoint active span: bytes=32 cycles=15, instantaneous=319.984 MB/s
     Destination endpoint active span: bytes=32 cycles=14, instantaneous=342.840 MB/s
@@ -109,9 +119,9 @@ Payload=32 bytes | clock=149.993 MHz
 ------------------------------------------------------------
 TEST: D06 S2M / TRANSPARENT
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: STREAM-IN=599.970 MB/s, MEMORY-WRITE=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 134 cycles, effective=35.819 MB/s, reduction_vs_DMA_only=94.03%
     Source endpoint active span: bytes=32 cycles=113, instantaneous=42.476 MB/s
     Destination endpoint active span: bytes=32 cycles=113, instantaneous=42.476 MB/s
@@ -126,9 +136,9 @@ Payload=32 bytes | clock=149.993 MHz
 ------------------------------------------------------------
 TEST: D07 M2S / BURST
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: MEMORY-READ=599.970 MB/s, STREAM-OUT=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 28 cycles, effective=171.420 MB/s, reduction_vs_DMA_only=71.43%
     Source endpoint active span: bytes=32 cycles=8, instantaneous=599.970 MB/s
     Destination endpoint active span: bytes=32 cycles=8, instantaneous=599.970 MB/s
@@ -143,9 +153,9 @@ Payload=32 bytes | clock=149.993 MHz
 ------------------------------------------------------------
 TEST: D08 M2S / CYCLE-STEALING
 Payload=32 bytes | clock=149.993 MHz
-[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)
+[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)
     DMA-only datapath: MEMORY-READ=599.970 MB/s, STREAM-OUT=599.970 MB/s (theoretical 1 word/clock)
-[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)
+[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)
     Complete command: 126 cycles, effective=38.093 MB/s, reduction_vs_DMA_only=93.65%
     Source endpoint active span: bytes=32 cycles=106, instantaneous=45.281 MB/s
     Destination endpoint active span: bytes=32 cycles=106, instantaneous=45.281 MB/s

@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // Complete demonstration SoC:
-//   PicoRV32 CPU + DMA/IOMMU IP + shared AXI RAM + UART
+//   PicoRV32 CPU + DMA/IOMMU IP + shared AXI RAM + UART + 4x4 systolic MAC
 //
 // The CPU is an AXI4-Lite master.  Its accesses are decoded to system RAM,
 // DMA/IOMMU control registers, or UART registers.  CPU RAM traffic and the
@@ -55,10 +55,12 @@ module dma_mmu_picorv32_soc #(
     wire cpu_mmu_idle;
     wire [31:0] cpu_mmu_tlb_hits;
     wire [31:0] cpu_mmu_tlb_misses;
+    wire systolic_irq;
 
-    // IRQ bit 6 is reserved for CPU-side MMU faults.  Existing DMA/UART IRQ
-    // positions stay unchanged so old firmware remains compatible.
-    assign cpu_irq = {25'd0, cpu_mmu_fault_irq, dma_irq_o, uart_irq_o, 4'd0};
+    // IRQ bit 7 is the systolic completion interrupt; bit 6 is the CPU-side
+    // MMU fault. Existing DMA/UART IRQ positions remain compatible.
+    assign cpu_irq = {24'd0, systolic_irq, cpu_mmu_fault_irq,
+                      dma_irq_o, uart_irq_o, 4'd0};
 
     picorv32_axi #(
         .ENABLE_COUNTERS(1),
@@ -200,6 +202,19 @@ module dma_mmu_picorv32_soc #(
     wire [1:0] uart_axil_rresp;
     wire uart_axil_rvalid, uart_axil_rready;
 
+    wire [7:0] systolic_axil_awaddr, systolic_axil_araddr;
+    wire [2:0] systolic_axil_awprot, systolic_axil_arprot;
+    wire systolic_axil_awvalid, systolic_axil_awready;
+    wire [31:0] systolic_axil_wdata;
+    wire [3:0] systolic_axil_wstrb;
+    wire systolic_axil_wvalid, systolic_axil_wready;
+    wire [1:0] systolic_axil_bresp;
+    wire systolic_axil_bvalid, systolic_axil_bready;
+    wire systolic_axil_arvalid, systolic_axil_arready;
+    wire [31:0] systolic_axil_rdata;
+    wire [1:0] systolic_axil_rresp;
+    wire systolic_axil_rvalid, systolic_axil_rready;
+
     picorv32_axil_router #(
         .RAM_ADDR_WIDTH(AXI_ADDR_WIDTH),
         .PERIPH_ADDR_WIDTH(8)
@@ -248,7 +263,77 @@ module dma_mmu_picorv32_soc #(
         .m_uart_arvalid(uart_axil_arvalid), .m_uart_arready(uart_axil_arready),
         .m_uart_rdata(uart_axil_rdata), .m_uart_rresp(uart_axil_rresp),
         .m_uart_rvalid(uart_axil_rvalid), .m_uart_rready(uart_axil_rready),
+
+        .m_systolic_awaddr(systolic_axil_awaddr),
+        .m_systolic_awprot(systolic_axil_awprot),
+        .m_systolic_awvalid(systolic_axil_awvalid),
+        .m_systolic_awready(systolic_axil_awready),
+        .m_systolic_wdata(systolic_axil_wdata),
+        .m_systolic_wstrb(systolic_axil_wstrb),
+        .m_systolic_wvalid(systolic_axil_wvalid),
+        .m_systolic_wready(systolic_axil_wready),
+        .m_systolic_bresp(systolic_axil_bresp),
+        .m_systolic_bvalid(systolic_axil_bvalid),
+        .m_systolic_bready(systolic_axil_bready),
+        .m_systolic_araddr(systolic_axil_araddr),
+        .m_systolic_arprot(systolic_axil_arprot),
+        .m_systolic_arvalid(systolic_axil_arvalid),
+        .m_systolic_arready(systolic_axil_arready),
+        .m_systolic_rdata(systolic_axil_rdata),
+        .m_systolic_rresp(systolic_axil_rresp),
+        .m_systolic_rvalid(systolic_axil_rvalid),
+        .m_systolic_rready(systolic_axil_rready),
         .cpu_bus_idle_o(cpu_bus_idle)
+    );
+
+    // ------------------------------------------------------------------
+    // Memory-mapped + streaming 4x4 systolic matrix-multiplication
+    // accelerator. The original AXI-Lite register path remains available;
+    // the added AXI-Stream path lets DMA feed matrices and drain results.
+    // ------------------------------------------------------------------
+    wire [31:0] systolic_axis_in_tdata, systolic_axis_out_tdata;
+    wire [3:0] systolic_axis_in_tkeep, systolic_axis_out_tkeep;
+    wire systolic_axis_in_tvalid, systolic_axis_in_tready;
+    wire systolic_axis_in_tlast;
+    wire systolic_axis_out_tvalid, systolic_axis_out_tready;
+    wire systolic_axis_out_tlast;
+    wire systolic_stream_select;
+
+    systolic_accel_axil_axis #(
+        .ADDR_WIDTH(8)
+    ) systolic_accel_inst (
+        .aclk(clk_i), .aresetn(rst_ni),
+        .s_axil_awaddr(systolic_axil_awaddr),
+        .s_axil_awprot(systolic_axil_awprot),
+        .s_axil_awvalid(systolic_axil_awvalid),
+        .s_axil_awready(systolic_axil_awready),
+        .s_axil_wdata(systolic_axil_wdata),
+        .s_axil_wstrb(systolic_axil_wstrb),
+        .s_axil_wvalid(systolic_axil_wvalid),
+        .s_axil_wready(systolic_axil_wready),
+        .s_axil_bresp(systolic_axil_bresp),
+        .s_axil_bvalid(systolic_axil_bvalid),
+        .s_axil_bready(systolic_axil_bready),
+        .s_axil_araddr(systolic_axil_araddr),
+        .s_axil_arprot(systolic_axil_arprot),
+        .s_axil_arvalid(systolic_axil_arvalid),
+        .s_axil_arready(systolic_axil_arready),
+        .s_axil_rdata(systolic_axil_rdata),
+        .s_axil_rresp(systolic_axil_rresp),
+        .s_axil_rvalid(systolic_axil_rvalid),
+        .s_axil_rready(systolic_axil_rready),
+        .s_axis_tdata(systolic_axis_in_tdata),
+        .s_axis_tkeep(systolic_axis_in_tkeep),
+        .s_axis_tvalid(systolic_axis_in_tvalid),
+        .s_axis_tready(systolic_axis_in_tready),
+        .s_axis_tlast(systolic_axis_in_tlast),
+        .m_axis_tdata(systolic_axis_out_tdata),
+        .m_axis_tkeep(systolic_axis_out_tkeep),
+        .m_axis_tvalid(systolic_axis_out_tvalid),
+        .m_axis_tready(systolic_axis_out_tready),
+        .m_axis_tlast(systolic_axis_out_tlast),
+        .stream_select_o(systolic_stream_select),
+        .irq_o(systolic_irq)
     );
 
     // ------------------------------------------------------------------
@@ -274,10 +359,47 @@ module dma_mmu_picorv32_soc #(
     wire [1:0] dma_rresp;
     wire dma_rlast, dma_rvalid, dma_rready;
 
-    wire [31:0] dma_to_uart_tdata, uart_to_dma_tdata;
-    wire [3:0] dma_to_uart_tkeep, uart_to_dma_tkeep;
-    wire dma_to_uart_tvalid, dma_to_uart_tready, dma_to_uart_tlast;
-    wire uart_to_dma_tvalid, uart_to_dma_tready, uart_to_dma_tlast;
+    wire [31:0] dma_axis_out_tdata, dma_axis_in_tdata;
+    wire [3:0] dma_axis_out_tkeep, dma_axis_in_tkeep;
+    wire dma_axis_out_tvalid, dma_axis_out_tready, dma_axis_out_tlast;
+    wire dma_axis_in_tvalid, dma_axis_in_tready, dma_axis_in_tlast;
+
+    wire [31:0] uart_axis_rx_tdata;
+    wire [3:0] uart_axis_rx_tkeep;
+    wire uart_axis_rx_tvalid, uart_axis_rx_tlast;
+    wire uart_axis_rx_tready;
+    wire uart_axis_tx_tready;
+
+    // One DMA AXI-Stream endpoint is selected at a time. Route 0 preserves
+    // the original UART behavior; route 1 connects DMA to the Systolic core.
+    assign systolic_axis_in_tdata = dma_axis_out_tdata;
+    assign systolic_axis_in_tkeep = dma_axis_out_tkeep;
+    assign systolic_axis_in_tvalid = dma_axis_out_tvalid
+                                   && systolic_stream_select;
+    assign systolic_axis_in_tlast = dma_axis_out_tlast;
+    assign systolic_axis_out_tready = dma_axis_in_tready
+                                    && systolic_stream_select;
+
+    assign dma_axis_out_tready = systolic_stream_select
+                               ? systolic_axis_in_tready
+                               : uart_axis_tx_tready;
+    assign dma_axis_in_tdata = systolic_stream_select
+                             ? systolic_axis_out_tdata
+                             : uart_axis_rx_tdata;
+    assign dma_axis_in_tkeep = systolic_stream_select
+                             ? systolic_axis_out_tkeep
+                             : uart_axis_rx_tkeep;
+    assign dma_axis_in_tvalid = systolic_stream_select
+                              ? systolic_axis_out_tvalid
+                              : uart_axis_rx_tvalid;
+    assign dma_axis_in_tlast = systolic_stream_select
+                             ? systolic_axis_out_tlast
+                             : uart_axis_rx_tlast;
+
+    // UART RX is only allowed to advance when UART owns the DMA stream
+    // endpoint.  UART TX has a separate READY path from UART RX.
+    assign uart_axis_rx_tready = dma_axis_in_tready
+                               && !systolic_stream_select;
 
     dma_mmu_axi_top #(
         .AXI_ADDR_WIDTH(AXI_ADDR_WIDTH),
@@ -322,16 +444,16 @@ module dma_mmu_picorv32_soc #(
         .m_axi_rid(dma_rid), .m_axi_rdata(dma_rdata),
         .m_axi_rresp(dma_rresp), .m_axi_rlast(dma_rlast),
         .m_axi_rvalid(dma_rvalid), .m_axi_rready(dma_rready),
-        .s_axis_periph_tdata(uart_to_dma_tdata),
-        .s_axis_periph_tkeep(uart_to_dma_tkeep),
-        .s_axis_periph_tvalid(uart_to_dma_tvalid),
-        .s_axis_periph_tready(uart_to_dma_tready),
-        .s_axis_periph_tlast(uart_to_dma_tlast),
-        .m_axis_periph_tdata(dma_to_uart_tdata),
-        .m_axis_periph_tkeep(dma_to_uart_tkeep),
-        .m_axis_periph_tvalid(dma_to_uart_tvalid),
-        .m_axis_periph_tready(dma_to_uart_tready),
-        .m_axis_periph_tlast(dma_to_uart_tlast)
+        .s_axis_periph_tdata(dma_axis_in_tdata),
+        .s_axis_periph_tkeep(dma_axis_in_tkeep),
+        .s_axis_periph_tvalid(dma_axis_in_tvalid),
+        .s_axis_periph_tready(dma_axis_in_tready),
+        .s_axis_periph_tlast(dma_axis_in_tlast),
+        .m_axis_periph_tdata(dma_axis_out_tdata),
+        .m_axis_periph_tkeep(dma_axis_out_tkeep),
+        .m_axis_periph_tvalid(dma_axis_out_tvalid),
+        .m_axis_periph_tready(dma_axis_out_tready),
+        .m_axis_periph_tlast(dma_axis_out_tlast)
     );
 
     uart_axil_axis #(
@@ -349,16 +471,16 @@ module dma_mmu_picorv32_soc #(
         .s_axil_arvalid(uart_axil_arvalid), .s_axil_arready(uart_axil_arready),
         .s_axil_rdata(uart_axil_rdata), .s_axil_rresp(uart_axil_rresp),
         .s_axil_rvalid(uart_axil_rvalid), .s_axil_rready(uart_axil_rready),
-        .s_axis_tx_tdata(dma_to_uart_tdata),
-        .s_axis_tx_tkeep(dma_to_uart_tkeep),
-        .s_axis_tx_tvalid(dma_to_uart_tvalid),
-        .s_axis_tx_tready(dma_to_uart_tready),
-        .s_axis_tx_tlast(dma_to_uart_tlast),
-        .m_axis_rx_tdata(uart_to_dma_tdata),
-        .m_axis_rx_tkeep(uart_to_dma_tkeep),
-        .m_axis_rx_tvalid(uart_to_dma_tvalid),
-        .m_axis_rx_tready(uart_to_dma_tready),
-        .m_axis_rx_tlast(uart_to_dma_tlast),
+        .s_axis_tx_tdata(dma_axis_out_tdata),
+        .s_axis_tx_tkeep(dma_axis_out_tkeep),
+        .s_axis_tx_tvalid(dma_axis_out_tvalid && !systolic_stream_select),
+        .s_axis_tx_tready(uart_axis_tx_tready),
+        .s_axis_tx_tlast(dma_axis_out_tlast),
+        .m_axis_rx_tdata(uart_axis_rx_tdata),
+        .m_axis_rx_tkeep(uart_axis_rx_tkeep),
+        .m_axis_rx_tvalid(uart_axis_rx_tvalid),
+        .m_axis_rx_tready(uart_axis_rx_tready),
+        .m_axis_rx_tlast(uart_axis_rx_tlast),
         .uart_tx_o(uart_tx_o), .uart_rx_i(uart_rx_i),
         .irq_o(uart_irq_o),
         .tx_byte_o(uart_tx_byte_o),
@@ -429,7 +551,7 @@ module dma_mmu_picorv32_soc #(
         .S_THREADS({2{32'd2}}), .S_ACCEPT({2{32'd4}}),
         .M_REGIONS(1), .M_ISSUE(32'd8),
         .M_BASE_ADDR({AXI_ADDR_WIDTH{1'b0}}),
-        .M_ADDR_WIDTH(32'd16),
+        .M_ADDR_WIDTH(AXI_ADDR_WIDTH),
         .M_CONNECT_READ(2'b11), .M_CONNECT_WRITE(2'b11)
     ) system_axi_crossbar (
         .clk(clk_i), .rst(rst),

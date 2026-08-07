@@ -3,12 +3,14 @@
 // Focused self-check for CPU-side translation and protection fault paths.
 module tb_picorv32_cpu_mmu #(
     parameter bit AUTO_FINISH = 1'b1,
-    parameter string LOG_PATH = "C:/rtl/rtl/Project_Vivado/reports/cpu_mmu_test.log"
+    parameter string LOG_PATH = "C:/rtl/rtl/Project_Vivado/reports/cpu_mmu_test.log",
+    parameter string PERF_LOG_PATH = "C:/rtl/rtl/Project_Vivado/reports/cpu_mmu_throughput.log"
 ) (
     output logic test_done_o,
     output logic test_pass_o
 );
     localparam logic [31:0] MMU_BASE = 32'h3000_0000;
+    localparam real CPU_CLOCK_MHZ = 100.0;
 
     logic clk = 1'b0;
     logic rst_n = 1'b0;
@@ -34,7 +36,15 @@ module tb_picorv32_cpu_mmu #(
     logic [31:0] held_awaddr, held_wdata;
     logic [3:0] held_wstrb;
     logic aw_seen, w_seen;
-    integer downstream_writes, downstream_reads, errors, log_fd;
+    integer downstream_writes, downstream_reads, errors, log_fd, perf_log_fd;
+    longint unsigned perf_cycle_count;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            perf_cycle_count <= 0;
+        else
+            perf_cycle_count <= perf_cycle_count + 1;
+    end
 
     picorv32_cpu_mmu dut (
         .clk_i(clk), .rst_ni(rst_n),
@@ -172,6 +182,37 @@ module tb_picorv32_cpu_mmu #(
         end
     endtask
 
+    // Measure one complete CPU-side AXI-Lite request from the moment the
+    // request task starts until its B/R response is visible to the CPU.
+    task automatic axil_write_timed(
+        input logic [31:0] addr,
+        input logic [31:0] data,
+        input logic [1:0] expected_resp,
+        output longint unsigned cycles
+    );
+        longint unsigned start_cycle;
+        begin
+            start_cycle = perf_cycle_count;
+            axil_write(addr, data, expected_resp);
+            cycles = perf_cycle_count-start_cycle;
+        end
+    endtask
+
+    task automatic axil_read_timed(
+        input logic [31:0] addr,
+        input logic [2:0] prot,
+        input logic [1:0] expected_resp,
+        output logic [31:0] data,
+        output longint unsigned cycles
+    );
+        longint unsigned start_cycle;
+        begin
+            start_cycle = perf_cycle_count;
+            axil_read(addr, prot, expected_resp, data);
+            cycles = perf_cycle_count-start_cycle;
+        end
+    endtask
+
     task automatic program_pte(
         input logic [3:0] index,
         input logic [19:0] vpn,
@@ -189,6 +230,12 @@ module tb_picorv32_cpu_mmu #(
     initial begin : cpu_mmu_test
         logic [31:0] data;
         integer writes_before;
+        longint unsigned direct_write_cycles, direct_read_cycles;
+        longint unsigned mmu_miss_write_cycles, mmu_hit_write_cycles;
+        longint unsigned mmu_miss_read_cycles, mmu_hit_read_cycles;
+        real direct_write_mbps, direct_read_mbps;
+        real mmu_miss_write_mbps, mmu_hit_write_mbps;
+        real mmu_miss_read_mbps, mmu_hit_read_mbps;
         errors = 0; test_done_o = 1'b0; test_pass_o = 1'b0;
         s_awaddr = '0; s_awprot = '0; s_awvalid = 1'b0;
         s_wdata = '0; s_wstrb = 4'hf; s_wvalid = 1'b0; s_bready = 1'b1;
@@ -196,25 +243,91 @@ module tb_picorv32_cpu_mmu #(
         for (int i = 0; i < 16384; i++) memory[i] = '0;
         log_fd = $fopen(LOG_PATH, "w");
         if (log_fd == 0) $fatal(1, "Cannot open CPU MMU log");
+        perf_log_fd = $fopen(PERF_LOG_PATH, "w");
+        if (perf_log_fd == 0) $fatal(1, "Cannot open CPU MMU performance log");
         log_msg("CPU-SIDE MMU SELF-CHECK START");
         repeat (5) @(posedge clk);
         rst_n = 1'b1;
         repeat (2) @(posedge clk);
 
-        axil_write(32'h0000_1000, 32'h1111_2222, 2'b00);
+        // Baseline: CPU supplies a physical address while the CPU MMU is
+        // disabled.  This measures the direct hardware access only; a
+        // software page-table lookup, if used, must be counted separately.
+        axil_write_timed(32'h0000_1000, 32'h1111_2222, 2'b00,
+                         direct_write_cycles);
         check(memory[32'h1000 >> 2] == 32'h1111_2222,
               "disabled MMU bypasses RAM address");
+        axil_read_timed(32'h0000_1000, 3'b000, 2'b00, data,
+                        direct_read_cycles);
+        check(data == 32'h1111_2222,
+              "disabled MMU direct physical read preserves data");
 
         // VA page 8 -> PA page 3, valid/read/write but no execute.
         program_pte(4'd0, 20'h00008, 20'h00003, 4'b0111);
         axil_write(MMU_BASE + 32'h14, 32'h1, 2'b00);
         check(mmu_enabled, "MMU enable register");
-        axil_write(32'h0000_8004, 32'hC0DE_CAFE, 2'b00);
+        axil_write_timed(32'h0000_8004, 32'hC0DE_CAFE, 2'b00,
+                         mmu_miss_write_cycles);
         check(memory[32'h3004 >> 2] == 32'hC0DE_CAFE,
               "write VA 0x8004 reaches physical RAM 0x3004");
-        axil_read(32'h0000_8004, 3'b000, 2'b00, data);
+        axil_write_timed(32'h0000_8008, 32'h1234_ABCD, 2'b00,
+                         mmu_hit_write_cycles);
+        check(memory[32'h3008 >> 2] == 32'h1234_ABCD,
+              "TLB-hit write reaches the same translated page");
+        axil_read_timed(32'h0000_8004, 3'b000, 2'b00, data,
+                        mmu_hit_read_cycles);
         check(data == 32'hC0DE_CAFE, "read translation and TLB hit preserve data");
         check(hit_count != 0 && miss_count != 0, "TLB hit/miss counters advance");
+
+        // A fresh mapped page provides a measured read miss followed by a
+        // read hit to the same virtual page.
+        memory[32'h4000 >> 2] = 32'hA5A5_5A5A;
+        program_pte(4'd1, 20'h0000a, 20'h00004, 4'b0011);
+        axil_read_timed(32'h0000_a000, 3'b000, 2'b00, data,
+                        mmu_miss_read_cycles);
+        check(data == 32'hA5A5_5A5A,
+              "CPU MMU TLB-miss read translates through the page table");
+        axil_read_timed(32'h0000_a000, 3'b000, 2'b00, data,
+                        mmu_hit_read_cycles);
+        check(data == 32'hA5A5_5A5A,
+              "CPU MMU TLB-hit read preserves translated data");
+
+        direct_write_mbps = 4.0*CPU_CLOCK_MHZ/direct_write_cycles;
+        direct_read_mbps = 4.0*CPU_CLOCK_MHZ/direct_read_cycles;
+        mmu_miss_write_mbps = 4.0*CPU_CLOCK_MHZ/mmu_miss_write_cycles;
+        mmu_hit_write_mbps = 4.0*CPU_CLOCK_MHZ/mmu_hit_write_cycles;
+        mmu_miss_read_mbps = 4.0*CPU_CLOCK_MHZ/mmu_miss_read_cycles;
+        mmu_hit_read_mbps = 4.0*CPU_CLOCK_MHZ/mmu_hit_read_cycles;
+
+        $fdisplay(perf_log_fd, "CPU-SIDE MMU ADDRESS-TRANSLATION PERFORMANCE REPORT");
+        $fdisplay(perf_log_fd, "Clock: %.3f MHz | transfer size per AXI-Lite access: 4 bytes", CPU_CLOCK_MHZ);
+        $fdisplay(perf_log_fd, "FORMULA: Time(s)=cycles/(f_MHz*1,000,000)");
+        $fdisplay(perf_log_fd, "FORMULA: Throughput(MB/s)=bytes*f_MHz/cycles");
+        $fdisplay(perf_log_fd, "NO-MMU baseline means CPU supplies PA directly; CPU software lookup time is not included.");
+        $fdisplay(perf_log_fd, "NO MMU WRITE: C=%0d; T=4*%.3f/%0d=%.3f MB/s",
+                  direct_write_cycles, CPU_CLOCK_MHZ, direct_write_cycles,
+                  direct_write_mbps);
+        $fdisplay(perf_log_fd, "CPU MMU WRITE TLB MISS: C=%0d; T=4*%.3f/%0d=%.3f MB/s; extra=%0d cycles",
+                  mmu_miss_write_cycles, CPU_CLOCK_MHZ,
+                  mmu_miss_write_cycles, mmu_miss_write_mbps,
+                  mmu_miss_write_cycles-direct_write_cycles);
+        $fdisplay(perf_log_fd, "CPU MMU WRITE TLB HIT : C=%0d; T=4*%.3f/%0d=%.3f MB/s; extra=%0d cycles",
+                  mmu_hit_write_cycles, CPU_CLOCK_MHZ,
+                  mmu_hit_write_cycles, mmu_hit_write_mbps,
+                  mmu_hit_write_cycles-direct_write_cycles);
+        $fdisplay(perf_log_fd, "NO MMU READ : C=%0d; T=4*%.3f/%0d=%.3f MB/s",
+                  direct_read_cycles, CPU_CLOCK_MHZ, direct_read_cycles,
+                  direct_read_mbps);
+        $fdisplay(perf_log_fd, "CPU MMU READ TLB MISS : C=%0d; T=4*%.3f/%0d=%.3f MB/s; extra=%0d cycles",
+                  mmu_miss_read_cycles, CPU_CLOCK_MHZ,
+                  mmu_miss_read_cycles, mmu_miss_read_mbps,
+                  mmu_miss_read_cycles-direct_read_cycles);
+        $fdisplay(perf_log_fd, "CPU MMU READ TLB HIT  : C=%0d; T=4*%.3f/%0d=%.3f MB/s; extra=%0d cycles",
+                  mmu_hit_read_cycles, CPU_CLOCK_MHZ,
+                  mmu_hit_read_cycles, mmu_hit_read_mbps,
+                  mmu_hit_read_cycles-direct_read_cycles);
+        $fdisplay(perf_log_fd, "TRUE CPU-SOFTWARE TRANSLATION: C_total=C_SW_page_lookup+C_direct; T=4*f_MHz/C_total.");
+        $fdisplay(perf_log_fd, "C_SW_page_lookup must be measured in firmware; it is intentionally not fabricated here.");
 
         axil_read(32'h0000_8004, 3'b100, 2'b11, data);
         check(data == 32'hDEAD_BEEF && fault_irq,
@@ -255,6 +368,7 @@ module tb_picorv32_cpu_mmu #(
         else
             log_msg($sformatf("CPU MMU TEST FAILED: %0d errors", errors));
         $fclose(log_fd); log_fd = 0;
+        $fclose(perf_log_fd); perf_log_fd = 0;
         if (AUTO_FINISH) begin
             if (!test_pass_o) $fatal(1, "CPU MMU self-check failed");
             $finish;

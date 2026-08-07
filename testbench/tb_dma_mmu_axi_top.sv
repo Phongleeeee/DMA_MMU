@@ -497,7 +497,6 @@ module tb_dma_mmu_axi_top #(
             system_loss_percent = dma_standalone_mbps != 0.0
                                 ? 100.0*(dma_standalone_mbps-command_mbps)
                                   /dma_standalone_mbps : 0.0;
-
             if (matrix_id >= 1 && matrix_id <= 9) begin
                 matrix_command_cycles[matrix_id] = command_cycles;
                 matrix_command_mbps[matrix_id] = command_mbps;
@@ -519,7 +518,7 @@ module tb_dma_mmu_axi_top #(
                 $fdisplay(perf_log_fd,
                     "Payload=%0d bytes | clock=%.3f MHz", payload_bytes,
                     SIM_CLOCK_MHZ);
-                $fdisplay(perf_log_fd, "[A] DMA STANDALONE REFERENCE (ideal interfaces, no AXI/IOMMU wait)");
+                $fdisplay(perf_log_fd, "[A] DMA STANDALONE REFERENCE (ideal interfaces, no bus/control wait)");
                 case (transfer_type)
                     2'd0: $fdisplay(perf_log_fd,
                         "    DMA-only datapath: READ=%.3f MB/s, WRITE=%.3f MB/s (theoretical 1 word/clock)",
@@ -531,7 +530,7 @@ module tb_dma_mmu_axi_top #(
                         "    DMA-only datapath: MEMORY-READ=%.3f MB/s, STREAM-OUT=%.3f MB/s (theoretical 1 word/clock)",
                         dma_standalone_mbps, dma_standalone_mbps);
                 endcase
-                $fdisplay(perf_log_fd, "[B] DMA + IOMMU + AXI MEASURED (fair start-to-done result)");
+                $fdisplay(perf_log_fd, "[B] CURRENT DMA SUBSYSTEM MEASURED (cfg_start-to-done)");
                 $fdisplay(perf_log_fd,
                     "    Complete command: %0d cycles, effective=%.3f MB/s, reduction_vs_DMA_only=%.2f%%",
                     command_cycles, command_mbps, system_loss_percent);
@@ -1060,19 +1059,39 @@ module tb_dma_mmu_axi_top #(
         $fdisplay(edge_log_fd,
             "Clock=%.3f MHz, DATA_WIDTH=%0d bits, PAGE_SIZE=4096 bytes",
             SIM_CLOCK_MHZ, AXI_DATA_WIDTH);
-        $fdisplay(perf_log_fd, "DMA STANDALONE VS DMA+IOMMU+AXI THROUGHPUT REPORT");
+        $fdisplay(perf_log_fd, "DMA AND AXI BUS THROUGHPUT REPORT");
         $fdisplay(perf_log_fd,
             "Clock used by this behavioral benchmark: %.3f MHz",
             SIM_CLOCK_MHZ);
         $fdisplay(perf_log_fd,
-            "[A] DMA standalone is the ideal raw datapath reference: one 32-bit word/clock, no AXI/IOMMU wait.");
+            "[A] DMA standalone is the ideal raw datapath reference: one 32-bit word/clock, no bus/control wait.");
         $fdisplay(perf_log_fd,
-            "[B] DMA+IOMMU+AXI is measured from cfg_start to done and includes all protocol/control latency.");
+            "[B] Current DMA subsystem is measured from cfg_start to done and includes all protocol/control latency.");
+        $fdisplay(perf_log_fd,
+            "CPU-side MMU is not in the DMA data path; its cost is reported separately in cpu_mmu_throughput.log.");
         $fdisplay(perf_log_fd,
             "[C] AXI full-transaction speed includes AR-to-last-R or AW-to-B; active-beat speed is diagnostic only.");
         $fdisplay(perf_log_fd,
             "MB/s uses decimal MB. Maximum of a 32-bit bus at %.3f MHz is %.3f MB/s per direction.",
             SIM_CLOCK_MHZ, BUS_BYTES*SIM_CLOCK_MHZ);
+        $fdisplay(perf_log_fd, "FORMULAS (f_MHz is the clock frequency in MHz):");
+        $fdisplay(perf_log_fd,
+            "  Time(s) = cycles/(f_MHz*1,000,000)");
+        $fdisplay(perf_log_fd,
+            "  Throughput(MB/s) = bytes/time/1,000,000 = bytes*f_MHz/cycles");
+        $fdisplay(perf_log_fd,
+            "  Ideal one-beat throughput = (DATA_WIDTH/8)*f_MHz = %0d*%.3f = %.3f MB/s",
+            BUS_BYTES, SIM_CLOCK_MHZ, BUS_BYTES*SIM_CLOCK_MHZ);
+        $fdisplay(perf_log_fd,
+            "  Bus utilization(%%) = 100*transferred_bytes/(active_cycles*bytes_per_beat)");
+        $fdisplay(perf_log_fd,
+            "  Burst: C_total=C_fixed+C_address_setup+C_AXI_protocol+C_data_beats.");
+        $fdisplay(perf_log_fd,
+            "  Cycle-Stealing: C_total=C_fixed+C_address_setup+C_active+C_release_gap+C_protocol.");
+        $fdisplay(perf_log_fd,
+            "  Transparent: C_total=C_fixed+C_address_setup+C_active+C_CPU_busy_wait+C_protocol.");
+        $fdisplay(perf_log_fd,
+            "  AXI read full cycles: AR handshake -> final R handshake; AXI write full cycles: AW handshake -> B handshake.");
 
         axil_awaddr = 0;
         axil_awprot = 0;

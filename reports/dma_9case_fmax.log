@@ -1,6 +1,8 @@
 D01-D09 POST-ROUTE FMAX MAPPING
 Device: xc7a35tcpg236-1
 Fmax is static for one implementation; traffic direction/mode changes latency and throughput, not the routed critical path.
+Formula: Tcritical(ns)=Tconstraint(ns)-Slack(ns); Fmax(MHz)=1000/Tcritical(ns).
+System substitution: Tcritical=6.667-(0.219)=6.448 ns; Fmax=1000/6.448=155.087 MHz
 System Fmax=155.087 MHz | DMA-core Fmax=158.278 MHz | IOMMU-core Fmax=171.350 MHz
 ------------------------------------------------------------
 ID  Direction  Mode            System MHz  DMA MHz  IOMMU MHz

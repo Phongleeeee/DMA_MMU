@@ -60,10 +60,17 @@ set setup_path [get_timing_paths -delay_type max -max_paths 1]
 set setup_wns  [get_property SLACK $setup_path]
 set sys_period [get_property PERIOD [get_clocks sys_clk]]
 set estimated_fmax [expr {1000.0 / ($sys_period - $setup_wns)}]
+set critical_period [expr {$sys_period - $setup_wns}]
 set fd [open $fmax_report w]
 puts $fd "Unified PicoRV32 + DMA/IOMMU implementation"
 puts $fd [format "Constraint period : %.3f ns" $sys_period]
 puts $fd [format "Post-route WNS    : %.3f ns" $setup_wns]
+puts $fd "Formula           : Tcritical(ns) = Tconstraint(ns) - WNS(ns)"
+puts $fd [format "Substitution      : %.3f - %.3f = %.3f ns" \
+    $sys_period $setup_wns $critical_period]
+puts $fd "Formula           : Fmax(MHz) = 1000 / Tcritical(ns)"
+puts $fd [format "Substitution      : 1000 / %.3f = %.3f MHz" \
+    $critical_period $estimated_fmax]
 puts $fd [format "Estimated Fmax    : %.3f MHz" $estimated_fmax]
 close $fd
 

@@ -3,9 +3,10 @@
 // One-master AXI4-Lite address decoder used by the PicoRV32 SoC.
 //
 // Address map:
-//   0x0000_0000 - 0x0000_FFFF : shared system RAM
+//   0x0000_0000 - (2**RAM_ADDR_WIDTH)-1 : shared system RAM
 //   0x1000_0000 - 0x1000_00FF : DMA/IOMMU control registers
 //   0x2000_0000 - 0x2000_00FF : UART control/data registers
+//   0x4000_0000 - 0x4000_00FF : 4x4 systolic accelerator registers
 //
 // PicoRV32 issues one memory transaction at a time.  This router nevertheless
 // buffers AW and W independently so it remains AXI4-Lite protocol compliant.
@@ -99,10 +100,33 @@ module picorv32_axil_router #(
     input  logic                         m_uart_rvalid,
     output logic                         m_uart_rready,
 
+    // Systolic accelerator register-side AXI4-Lite master
+    output logic [PERIPH_ADDR_WIDTH-1:0] m_systolic_awaddr,
+    output logic [2:0]                   m_systolic_awprot,
+    output logic                         m_systolic_awvalid,
+    input  logic                         m_systolic_awready,
+    output logic [31:0]                  m_systolic_wdata,
+    output logic [3:0]                   m_systolic_wstrb,
+    output logic                         m_systolic_wvalid,
+    input  logic                         m_systolic_wready,
+    input  logic [1:0]                   m_systolic_bresp,
+    input  logic                         m_systolic_bvalid,
+    output logic                         m_systolic_bready,
+    output logic [PERIPH_ADDR_WIDTH-1:0] m_systolic_araddr,
+    output logic [2:0]                   m_systolic_arprot,
+    output logic                         m_systolic_arvalid,
+    input  logic                         m_systolic_arready,
+    input  logic [31:0]                  m_systolic_rdata,
+    input  logic [1:0]                   m_systolic_rresp,
+    input  logic                         m_systolic_rvalid,
+    output logic                         m_systolic_rready,
+
     output logic cpu_bus_idle_o
 );
 
-    typedef enum logic [1:0] {SEL_RAM, SEL_DMA, SEL_UART, SEL_DECERR} target_t;
+    typedef enum logic [2:0] {
+        SEL_RAM, SEL_DMA, SEL_UART, SEL_SYSTOLIC, SEL_DECERR
+    } target_t;
     typedef enum logic [1:0] {W_COLLECT, W_SEND, W_RESPONSE} wstate_t;
     typedef enum logic [1:0] {R_IDLE, R_SEND, R_RESPONSE} rstate_t;
 
@@ -122,12 +146,17 @@ module picorv32_axil_router #(
     (* max_fanout = 8 *) logic s_arready_q;
 
     function automatic target_t decode_target(input logic [31:0] addr);
-        if (addr[31:16] == 16'h0000)
+        // Decode the complete configured RAM aperture.  The previous fixed
+        // 64-KiB check rejected the image/scratch buffers at 0x0001_0000 and
+        // above when RAM_ADDR_WIDTH=18, even though the AXI RAM is 256 KiB.
+        if (addr[31:RAM_ADDR_WIDTH] == '0)
             decode_target = SEL_RAM;
         else if (addr[31:8] == 24'h100000)
             decode_target = SEL_DMA;
         else if (addr[31:8] == 24'h200000)
             decode_target = SEL_UART;
+        else if (addr[31:8] == 24'h400000)
+            decode_target = SEL_SYSTOLIC;
         else
             decode_target = SEL_DECERR;
     endfunction
@@ -178,6 +207,18 @@ module picorv32_axil_router #(
         m_uart_arvalid = 1'b0;
         m_uart_rready = 1'b0;
 
+        m_systolic_awaddr = awaddr_q[PERIPH_ADDR_WIDTH-1:0];
+        m_systolic_awprot = awprot_q;
+        m_systolic_awvalid = 1'b0;
+        m_systolic_wdata = wdata_q;
+        m_systolic_wstrb = wstrb_q;
+        m_systolic_wvalid = 1'b0;
+        m_systolic_bready = 1'b0;
+        m_systolic_araddr = araddr_q[PERIPH_ADDR_WIDTH-1:0];
+        m_systolic_arprot = arprot_q;
+        m_systolic_arvalid = 1'b0;
+        m_systolic_rready = 1'b0;
+
         if (wstate_q == W_COLLECT) begin
             s_axil_awready = !aw_hold_q;
             s_axil_wready  = !w_hold_q;
@@ -194,6 +235,10 @@ module picorv32_axil_router #(
                 SEL_UART: begin
                     m_uart_awvalid = !aw_sent_q;
                     m_uart_wvalid  = !w_sent_q;
+                end
+                SEL_SYSTOLIC: begin
+                    m_systolic_awvalid = !aw_sent_q;
+                    m_systolic_wvalid  = !w_sent_q;
                 end
                 default: begin end
             endcase
@@ -214,6 +259,11 @@ module picorv32_axil_router #(
                     s_axil_bvalid = m_uart_bvalid;
                     m_uart_bready = s_axil_bready;
                 end
+                SEL_SYSTOLIC: begin
+                    s_axil_bresp = m_systolic_bresp;
+                    s_axil_bvalid = m_systolic_bvalid;
+                    m_systolic_bready = s_axil_bready;
+                end
                 default: begin
                     s_axil_bresp = 2'b11;
                     s_axil_bvalid = 1'b1;
@@ -226,6 +276,7 @@ module picorv32_axil_router #(
                 SEL_RAM:  m_ram_arvalid  = 1'b1;
                 SEL_DMA:  m_dma_arvalid  = 1'b1;
                 SEL_UART: m_uart_arvalid = 1'b1;
+                SEL_SYSTOLIC: m_systolic_arvalid = 1'b1;
                 default: begin end
             endcase
         end else begin
@@ -247,6 +298,12 @@ module picorv32_axil_router #(
                     s_axil_rresp = m_uart_rresp;
                     s_axil_rvalid = m_uart_rvalid;
                     m_uart_rready = s_axil_rready;
+                end
+                SEL_SYSTOLIC: begin
+                    s_axil_rdata = m_systolic_rdata;
+                    s_axil_rresp = m_systolic_rresp;
+                    s_axil_rvalid = m_systolic_rvalid;
+                    m_systolic_rready = s_axil_rready;
                 end
                 default: begin
                     s_axil_rdata = 32'hDEAD_BEEF;
@@ -285,10 +342,12 @@ module picorv32_axil_router #(
             w_fire  = s_axil_wvalid && s_axil_wready;
             target_aw_fire = (m_ram_awvalid && m_ram_awready)
                            || (m_dma_awvalid && m_dma_awready)
-                           || (m_uart_awvalid && m_uart_awready);
+                           || (m_uart_awvalid && m_uart_awready)
+                           || (m_systolic_awvalid && m_systolic_awready);
             target_w_fire = (m_ram_wvalid && m_ram_wready)
                           || (m_dma_wvalid && m_dma_wready)
-                          || (m_uart_wvalid && m_uart_wready);
+                          || (m_uart_wvalid && m_uart_wready)
+                          || (m_systolic_wvalid && m_systolic_wready);
 
             case (wstate_q)
                 W_COLLECT: begin
@@ -345,7 +404,8 @@ module picorv32_axil_router #(
                     if (rtarget_q == SEL_DECERR
                         || (m_ram_arvalid && m_ram_arready)
                         || (m_dma_arvalid && m_dma_arready)
-                        || (m_uart_arvalid && m_uart_arready))
+                        || (m_uart_arvalid && m_uart_arready)
+                        || (m_systolic_arvalid && m_systolic_arready))
                         rstate_q <= R_RESPONSE;
                 end
                 default: begin

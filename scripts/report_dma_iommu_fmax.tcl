@@ -100,6 +100,12 @@ proc write_group_result {fd group_name scope_text regs period_ns rpt_path} {
     puts $fd [format "Worst internal slack       : %.3f ns" $slack_ns]
     puts $fd [format "Equivalent critical period : %.3f ns" $critical_period_ns]
     puts $fd [format "Estimated isolated Fmax    : %.3f MHz" $fmax_mhz]
+    puts $fd "Formula                     : Tcritical = Tconstraint - Slack"
+    puts $fd [format "Substitution                : %.3f - %.3f = %.3f ns" \
+        $period_ns $slack_ns $critical_period_ns]
+    puts $fd "Formula                     : Fmax(MHz) = 1000 / Tcritical(ns)"
+    puts $fd [format "Substitution                : 1000 / %.3f = %.3f MHz" \
+        $critical_period_ns $fmax_mhz]
     puts $fd "Logic levels               : $logic_levels"
     puts $fd "Startpoint                 : $startpoint"
     puts $fd "Endpoint                   : $endpoint"
@@ -124,8 +130,13 @@ set dma_patterns [list \
 # permission/range/fault logic registers, counters, and nested pseudo-LRU.
 set iommu_patterns [list "*dma_iommu_inst/iommu_inst/*"]
 
+# CPU-side MMU is a distinct block from the DMA-side IOMMU.  Report it
+# separately so "MMU Fmax" cannot be confused with the IOMMU result.
+set cpu_mmu_patterns [list "*cpu_mmu_inst/*"]
+
 set dma_regs [collect_group_registers $dma_patterns]
 set iommu_regs [collect_group_registers $iommu_patterns]
+set cpu_mmu_regs [collect_group_registers $cpu_mmu_patterns]
 
 set summary_path [file join $report_dir "dma_iommu_separate_fmax.log"]
 set fd [open $summary_path w]
@@ -134,6 +145,28 @@ puts $fd "Design: unified PicoRV32 + DMA/IOMMU SoC"
 puts $fd "Device: [get_property PART [current_project]]"
 puts $fd "Important: these are post-route internal-path estimates in the full SoC physical context."
 puts $fd "They are not behavioral-simulation throughput measurements."
+puts $fd "FMAX FORMULA: Tcritical(ns)=Tconstraint(ns)-Slack(ns); Fmax(MHz)=1000/Tcritical(ns)."
+
+set system_path [get_timing_paths -quiet -delay_type max -max_paths 1 -nworst 1]
+set system_slack_ns [get_property SLACK $system_path]
+set system_critical_period_ns [expr {$clock_period_ns-$system_slack_ns}]
+set system_fmax_mhz [expr {1000.0/$system_critical_period_ns}]
+set system_startpoint [safe_path_property $system_path STARTPOINT_PIN "not available"]
+set system_endpoint [safe_path_property $system_path ENDPOINT_PIN "not available"]
+puts $fd "------------------------------------------------------------"
+puts $fd "CORE: WHOLE SYSTEM"
+puts $fd "Scope: PicoRV32 + CPU MMU + DMA + IOMMU + AXI + UART + RAM controller"
+puts $fd [format "Reference clock constraint : %.3f ns (%.3f MHz)" \
+    $clock_period_ns [expr {1000.0/$clock_period_ns}]]
+puts $fd [format "Worst system slack         : %.3f ns" $system_slack_ns]
+puts $fd [format "Equivalent critical period : %.3f ns" $system_critical_period_ns]
+puts $fd [format "Estimated system Fmax      : %.3f MHz" $system_fmax_mhz]
+puts $fd [format "Substitution Tcritical     : %.3f - %.3f = %.3f ns" \
+    $clock_period_ns $system_slack_ns $system_critical_period_ns]
+puts $fd [format "Substitution Fmax          : 1000 / %.3f = %.3f MHz" \
+    $system_critical_period_ns $system_fmax_mhz]
+puts $fd "Startpoint                 : $system_startpoint"
+puts $fd "Endpoint                   : $system_endpoint"
 
 write_group_result $fd "DMA CORE" \
     "scheduler + axi_cdma + axi_dma_rd + axi_dma_wr + internal axi_crossbar" \
@@ -145,9 +178,30 @@ write_group_result $fd "IOMMU CORE" \
     $iommu_regs $clock_period_ns \
     [file join $report_dir "iommu_core_internal_timing.rpt"]
 
+write_group_result $fd "CPU MMU CORE" \
+    "picorv32_cpu_mmu used on the PicoRV32 memory path" \
+    $cpu_mmu_regs $clock_period_ns \
+    [file join $report_dir "cpu_mmu_core_internal_timing.rpt"]
+
 puts $fd "------------------------------------------------------------"
 puts $fd "END OF SEPARATE FMAX REPORT"
 close $fd
+
+# Keep the compact whole-system report synchronized without rerunning
+# synthesis or implementation.  All values come from the open routed DCP.
+set unified_fmax_path [file join $report_dir "unified_fmax.txt"]
+set unified_fd [open $unified_fmax_path w]
+puts $unified_fd "UNIFIED PICORV32 + CPU-MMU + DMA/IOMMU + AXI FMAX REPORT"
+puts $unified_fd "Formula: Tcritical(ns)=Tconstraint(ns)-WNS(ns)"
+puts $unified_fd "Formula: Fmax(MHz)=1000/Tcritical(ns)"
+puts $unified_fd [format "Clock constraint: %.3f ns (%.3f MHz)" \
+    $clock_period_ns [expr {1000.0/$clock_period_ns}]]
+puts $unified_fd [format "WNS: %.3f ns" $system_slack_ns]
+puts $unified_fd [format "Substitution: Tcritical=%.3f-(%.3f)=%.3f ns" \
+    $clock_period_ns $system_slack_ns $system_critical_period_ns]
+puts $unified_fd [format "Substitution: Fmax=1000/%.3f=%.3f MHz" \
+    $system_critical_period_ns $system_fmax_mhz]
+close $unified_fd
 
 # Fmax belongs to the routed static netlist, not to a traffic pattern.  Emit a
 # D01-D09 mapping explicitly so the throughput matrix cannot be misread as
@@ -169,6 +223,11 @@ set matrix_fd [open $matrix_fmax_path w]
 puts $matrix_fd "D01-D09 POST-ROUTE FMAX MAPPING"
 puts $matrix_fd "Device: [get_property PART [current_project]]"
 puts $matrix_fd "Fmax is static for one implementation; traffic direction/mode changes latency and throughput, not the routed critical path."
+puts $matrix_fd "Formula: Tcritical(ns)=Tconstraint(ns)-Slack(ns); Fmax(MHz)=1000/Tcritical(ns)."
+puts $matrix_fd [format "System substitution: Tcritical=%.3f-(%.3f)=%.3f ns; Fmax=1000/%.3f=%.3f MHz" \
+    $clock_period_ns $system_slack_ns \
+    [expr {$clock_period_ns-$system_slack_ns}] \
+    [expr {$clock_period_ns-$system_slack_ns}] $system_fmax_mhz]
 puts $matrix_fd [format "System Fmax=%.3f MHz | DMA-core Fmax=%.3f MHz | IOMMU-core Fmax=%.3f MHz" \
     $system_fmax_mhz $dma_fmax_mhz $iommu_fmax_mhz]
 puts $matrix_fd "------------------------------------------------------------"
@@ -195,4 +254,6 @@ close $matrix_fd
 puts "Created $summary_path"
 puts "Created [file join $report_dir dma_core_internal_timing.rpt]"
 puts "Created [file join $report_dir iommu_core_internal_timing.rpt]"
+puts "Created [file join $report_dir cpu_mmu_core_internal_timing.rpt]"
+puts "Created $unified_fmax_path"
 puts "Created $matrix_fmax_path"

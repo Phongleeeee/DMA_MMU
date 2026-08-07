@@ -22,6 +22,14 @@
 
 using u32 = unsigned int;
 
+// The RTL regression uses a deliberately small divider to keep simulation
+// short.  Board builds override this macro from the Makefile.  For VC707 the
+// SoC clock is 150 MHz and SOC_UART_DIVIDER=1300 produces approximately
+// 115200 baud (the UART holds each bit for divider+2 clock cycles).
+#ifndef SOC_UART_DIVIDER
+#define SOC_UART_DIVIDER 4u
+#endif
+
 static_assert(sizeof(u32) == 4, "PicoRV32 firmware requires 32-bit unsigned int");
 
 namespace {
@@ -416,7 +424,7 @@ void test_autonomous_uart_request()
 
 extern "C" [[noreturn]] void firmware_main()
 {
-    UART_DIVIDER = 4u;  // Fast divider for RTL simulation.
+    UART_DIVIDER = SOC_UART_DIVIDER;
     uart_putc('S');
 
     configure_cpu_mmu();

@@ -14,6 +14,7 @@ Project_Vivado/
 |   |-- PicoRV32/  PicoRV32 core, CPU-side MMU, and AXI4-Lite address router
 |   |-- AXI/       Shared AXI infrastructure, arbiters, crossbar, and AXI RAM
 |   |-- UART/      UART engine and AXI4-Lite/AXI-Stream wrapper
+|   |-- Systolic/  4x4 signed INT8 matrix accelerator and AXI4-Lite wrapper
 |   `-- SoC/       DMA/IOMMU IP integration and complete SoC top
 |-- firmware/
 |   |-- src/       RISC-V Assembly source
@@ -21,6 +22,7 @@ Project_Vivado/
 |   |-- tools/     BIN-to-HEX conversion tool
 |   `-- build/     ELF, BIN, and HEX generated firmware files
 |-- testbench/     Self-checking DMA/IOMMU, CPU/SoC, and unified tests
+|-- testdata/      Deterministic byte-exact UART transfer input files
 |-- constraints/   Active SoC timing constraints
 |-- scripts/       Canonical Vivado creation, simulation, and report scripts
 |-- reports/       Simulation, throughput, timing, Fmax, and utilization logs
@@ -35,6 +37,21 @@ Project_Vivado/
 - Simulation top: `tb_dma_iommu_picorv32_unified`
 - Vivado project: `build/vivado/unified/DMA_IOMMU_PicoRV32_Unified.xpr`
 - Firmware image: `firmware/build/soc_demo.hex`
+
+## Optional 4x4 systolic matrix accelerator
+
+The VC707 systolic variant preserves the complete PicoRV32, DMA/IOMMU, AXI,
+UART, CPU-MMU and memory system, then adds a 4x4 output-stationary systolic
+array at AXI4-Lite base address `0x4000_0000`.  It multiplies signed INT8
+matrices and returns a signed INT32 result matrix.  PicoRV32 firmware writes
+both input matrices, starts the hardware, reads all 16 results and prints a
+real self-checking PASS/FAIL result over UART.
+
+- Open/build helper: `OPEN_VC707_SYSTOLIC_PROJECT.cmd`
+- Full bitstream build: `BUILD_VC707_SYSTOLIC_BITSTREAM.cmd`
+- Dedicated project: `build/vivado/vc707_systolic/DMA_IOMMU_PicoRV32_VC707_Systolic.xpr`
+- Architecture and register map: `docs/SYSTOLIC_ARRAY_GUIDE.md`
+- End-to-end result: `reports/systolic_soc_test.log`
 
 ## Two independent address-translation domains
 
@@ -106,3 +123,7 @@ length/alignment, busy-command, and mid-transfer reset conditions.
 - `docs/CPU_SIDE_MMU.md`: CPU virtual-memory translation, TLB, permissions,
   register map, and its separation from the DMA-side IOMMU.
 - `scripts/run_axi_edge_regression.tcl`: reproducible isolated XSim regression.
+- `testdata/uart_input_50k.txt`: exact 51,200-byte UART stress-test payload.
+- `scripts/run_uart_file_transfer.tcl`: runs the physical UART-to-RAM test.
+- `reports/uart_file_to_memory_50k.log`: byte counts, checksums, AXI bursts,
+  latency, throughput, mismatches, and final PASS/FAIL for the 50 KiB file.

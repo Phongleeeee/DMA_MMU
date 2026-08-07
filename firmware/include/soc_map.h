@@ -5,6 +5,32 @@
 #define SOC_DMA_BASE        0x10000000u
 #define SOC_UART_BASE       0x20000000u
 #define SOC_CPU_MMU_BASE    0x30000000u
+#define SOC_SYSTOLIC_BASE   0x40000000u
+
+/* 4x4 signed INT8 systolic matrix multiplier.  Each A/B row register packs
+ * four signed 8-bit values in little-endian byte order.  Results are signed
+ * 32-bit values in row-major order. */
+#define SYSTOLIC_CONTROL    (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x00u))
+#define SYSTOLIC_STATUS     (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x04u))
+#define SYSTOLIC_CONFIG     (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x08u))
+#define SYSTOLIC_CYCLES     (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x0cu))
+#define SYSTOLIC_A_ROW(i)   (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x10u + 4u*(i)))
+#define SYSTOLIC_B_ROW(i)   (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x20u + 4u*(i)))
+#define SYSTOLIC_C_ELEM(i)  (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x40u + 4u*(i)))
+#define SYSTOLIC_ID         (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x80u))
+#define SYSTOLIC_STREAM_CTRL   (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x84u))
+#define SYSTOLIC_STREAM_STATUS (*(volatile unsigned *)(SOC_SYSTOLIC_BASE + 0x88u))
+#define SYSTOLIC_START      (1u << 0)
+#define SYSTOLIC_CLEAR_DONE (1u << 1)
+#define SYSTOLIC_BUSY       (1u << 0)
+#define SYSTOLIC_DONE       (1u << 1)
+#define SYSTOLIC_STREAM_SELECT      (1u << 0)
+#define SYSTOLIC_STREAM_RESET_INPUT (1u << 1)
+#define SYSTOLIC_STREAM_CLEAR_ERROR (1u << 2)
+#define SYSTOLIC_STREAM_INPUT_READY (1u << 1)
+#define SYSTOLIC_STREAM_COMPUTING   (1u << 2)
+#define SYSTOLIC_STREAM_RESULT      (1u << 3)
+#define SYSTOLIC_STREAM_ERROR       (1u << 16)
 
 /* CPU-side MMU.  This block translates PicoRV32 instruction/data virtual
  * addresses.  It is independent from the DMA-side IOMMU below. */
