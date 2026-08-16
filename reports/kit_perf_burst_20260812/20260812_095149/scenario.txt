@@ -1,0 +1,4 @@
+dma_mode=burst
+bitstream_mode_must_match=true
+baud=115200
+timeout_seconds=120.0

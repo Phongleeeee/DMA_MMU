@@ -8,11 +8,18 @@ set_property CFGBVS GND [current_design]
 set_property CONFIG_VOLTAGE 1.8 [current_design]
 
 # 200 MHz differential system clock (SYSCLK_P/N).
+#
+# E19/E18 are located in the VC707 DDR3 bank.  The board's official MIG
+# preset therefore constrains this differential input as DIFF_SSTL15.  Keep
+# the top-level constraint identical to the MIG constraint; declaring LVDS
+# here makes Vivado request both 1.8 V and 1.5 V in bank 38 and place_design
+# fails with DRC BIVC-1.
 set_property PACKAGE_PIN E19 [get_ports sys_clk_p]
 set_property PACKAGE_PIN E18 [get_ports sys_clk_n]
-set_property IOSTANDARD LVDS [get_ports {sys_clk_p sys_clk_n}]
-set_property DIFF_TERM TRUE [get_ports {sys_clk_p sys_clk_n}]
-create_clock -name vc707_sysclk_200 -period 5.000 [get_ports sys_clk_p]
+set_property IOSTANDARD DIFF_SSTL15 [get_ports {sys_clk_p sys_clk_n}]
+# The MIG-owned XDC creates the 200 MHz input clock on sys_clk_p.
+# Do not create it again here, otherwise Vivado reports Constraints 18-1056
+# because the second clock definition overrides the MIG clock.
 
 # Active-high CPU_RESET push button.
 set_property PACKAGE_PIN AV40 [get_ports cpu_reset]

@@ -1,6 +1,5 @@
-# Create the VC707 hardware project without modifying the verified Artix-7
-# project.  The design uses internal 64-KiB AXI BRAM; DDR3 is intentionally
-# outside this first board target.
+# Create the VC707 hardware project.  Firmware remains in on-chip AXI BRAM,
+# while full-resolution image buffers use the board's 1-GiB DDR3 through MIG.
 
 set script_dir [file dirname [file normalize [info script]]]
 set root_dir   [file normalize [file join $script_dir ".."]]
@@ -20,7 +19,10 @@ if {![info exists firmware_hex_name]} {
     set firmware_hex_name "$firmware_program.hex"
 }
 if {![info exists soc_axi_addr_width]} {
-    set soc_axi_addr_width 16
+    set soc_axi_addr_width 32
+}
+if {![info exists soc_bram_addr_width]} {
+    set soc_bram_addr_width 18
 }
 if {![info exists simulation_top]} {
     set simulation_top "tb_dma_iommu_picorv32_unified"
@@ -45,10 +47,11 @@ create_project -force $project_name $out_dir -part $part_name
 
 # Board files are optional because the project uses the exact part and an
 # explicit board XDC.  Use them when the local Vivado installation has them.
-set vc707_boards [get_board_parts -quiet *vc707*]
+set vc707_board "xilinx.com:vc707:part0:1.5"
+set vc707_boards [get_board_parts -quiet $vc707_board]
 if {[llength $vc707_boards] != 0} {
-    set_property board_part [lindex $vc707_boards 0] [current_project]
-    puts "Using optional VC707 board definition: [lindex $vc707_boards 0]"
+    set_property board_part $vc707_board [current_project]
+    puts "Using optional VC707 board definition: $vc707_board"
 }
 
 set design_files [list \
@@ -81,6 +84,7 @@ set design_files [list \
     [file join $root_dir "src/Systolic/systolic_accel_axil_axis.sv"] \
     [file join $root_dir "src/SoC/dma_mmu_axi_top.sv"] \
     [file join $root_dir "src/SoC/dma_mmu_picorv32_soc.sv"] \
+    [file join $root_dir "src/SoC/vc707_axi_ddr3_bridge.sv"] \
     [file join $root_dir "src/SoC/dma_mmu_picorv32_vc707_top.sv"] \
 ]
 
@@ -91,13 +95,25 @@ foreach f $design_files {
 }
 add_files -fileset sources_1 -norecurse $design_files
 
+set ddr_ip_files [list \
+    [file join $root_dir "ip/vc707_ddr3/vc707_ddr3_mig/vc707_ddr3_mig.xci"] \
+    [file join $root_dir "ip/vc707_ddr3/vc707_axi_clock_converter/vc707_axi_clock_converter.xci"] \
+    [file join $root_dir "ip/vc707_ddr3/vc707_axi_dwidth_converter/vc707_axi_dwidth_converter.xci"] \
+]
+foreach f $ddr_ip_files {
+    if {![file exists $f]} {
+        error "Missing VC707 DDR3 IP: $f. Run scripts/generate_vc707_ddr3_ip.tcl first."
+    }
+}
+add_files -fileset sources_1 -norecurse $ddr_ip_files
+
 add_files -norecurse $fw_file
 set_property file_type {Memory Initialization Files} \
     [get_files [file tail $fw_file]]
 
 set_property top dma_mmu_picorv32_vc707_top [get_filesets sources_1]
 set_property top_auto_set 0 [get_filesets sources_1]
-set_property generic "MEM_INIT_FILE=$fw_file SOC_AXI_ADDR_WIDTH=$soc_axi_addr_width" \
+set_property generic "MEM_INIT_FILE=$fw_file SOC_AXI_ADDR_WIDTH=$soc_axi_addr_width SOC_BRAM_ADDR_WIDTH=$soc_bram_addr_width" \
     [get_filesets sources_1]
 
 set xdc_file [file join $root_dir "constraints/dma_mmu_picorv32_vc707.xdc"]
@@ -145,6 +161,8 @@ update_compile_order -fileset sim_1
 puts "Created VC707 project: [file join $out_dir $project_name.xpr]"
 puts "Device: $part_name"
 puts "Hardware top: dma_mmu_picorv32_vc707_top"
-puts "AXI BRAM address width: $soc_axi_addr_width bits ([expr {1 << $soc_axi_addr_width}] bytes)"
+puts "System AXI address width: $soc_axi_addr_width bits"
+puts "Boot BRAM address width: $soc_bram_addr_width bits ([expr {1 << $soc_bram_addr_width}] bytes)"
+puts "Image memory: VC707 DDR3 at 0x8000_0000"
 puts "Functional simulation top: $simulation_top"
-puts "VC707 clock: 200 MHz differential input -> MMCM -> 150 MHz SoC clock"
+puts "VC707 clock: MIG UI clock -> MMCM -> 150 MHz SoC clock"

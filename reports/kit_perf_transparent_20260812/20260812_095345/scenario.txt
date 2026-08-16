@@ -1,0 +1,4 @@
+dma_mode=transparent
+bitstream_mode_must_match=true
+baud=115200
+timeout_seconds=180.0

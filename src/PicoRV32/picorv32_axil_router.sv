@@ -3,7 +3,8 @@
 // One-master AXI4-Lite address decoder used by the PicoRV32 SoC.
 //
 // Address map:
-//   0x0000_0000 - (2**RAM_ADDR_WIDTH)-1 : shared system RAM
+//   0x0000_0000 - (2**RAM_ADDR_WIDTH)-1 : on-chip firmware BRAM
+//   0x8000_0000 - 0xBFFF_FFFF             : external VC707 DDR3
 //   0x1000_0000 - 0x1000_00FF : DMA/IOMMU control registers
 //   0x2000_0000 - 0x2000_00FF : UART control/data registers
 //   0x4000_0000 - 0x4000_00FF : 4x4 systolic accelerator registers
@@ -38,7 +39,7 @@ module picorv32_axil_router #(
     input  logic        s_axil_rready,
 
     // RAM-side AXI4-Lite master
-    output logic [RAM_ADDR_WIDTH-1:0] m_ram_awaddr,
+    output logic [31:0]               m_ram_awaddr,
     output logic [2:0]                m_ram_awprot,
     output logic                      m_ram_awvalid,
     input  logic                      m_ram_awready,
@@ -49,7 +50,7 @@ module picorv32_axil_router #(
     input  logic [1:0]                m_ram_bresp,
     input  logic                      m_ram_bvalid,
     output logic                      m_ram_bready,
-    output logic [RAM_ADDR_WIDTH-1:0] m_ram_araddr,
+    output logic [31:0]               m_ram_araddr,
     output logic [2:0]                m_ram_arprot,
     output logic                      m_ram_arvalid,
     input  logic                      m_ram_arready,
@@ -149,7 +150,8 @@ module picorv32_axil_router #(
         // Decode the complete configured RAM aperture.  The previous fixed
         // 64-KiB check rejected the image/scratch buffers at 0x0001_0000 and
         // above when RAM_ADDR_WIDTH=18, even though the AXI RAM is 256 KiB.
-        if (addr[31:RAM_ADDR_WIDTH] == '0)
+        if ((addr[31:RAM_ADDR_WIDTH] == '0) ||
+            (addr[31:30] == 2'b10))
             decode_target = SEL_RAM;
         else if (addr[31:8] == 24'h100000)
             decode_target = SEL_DMA;
@@ -171,14 +173,14 @@ module picorv32_axil_router #(
         s_axil_rresp   = 2'b00;
         s_axil_rvalid  = 1'b0;
 
-        m_ram_awaddr = awaddr_q[RAM_ADDR_WIDTH-1:0];
+        m_ram_awaddr = awaddr_q;
         m_ram_awprot = awprot_q;
         m_ram_awvalid = 1'b0;
         m_ram_wdata = wdata_q;
         m_ram_wstrb = wstrb_q;
         m_ram_wvalid = 1'b0;
         m_ram_bready = 1'b0;
-        m_ram_araddr = araddr_q[RAM_ADDR_WIDTH-1:0];
+        m_ram_araddr = araddr_q;
         m_ram_arprot = arprot_q;
         m_ram_arvalid = 1'b0;
         m_ram_rready = 1'b0;

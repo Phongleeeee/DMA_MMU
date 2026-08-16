@@ -31,7 +31,9 @@ module tb_systolic_accel_axil_axis;
 
     integer beat;
     integer errors = 0;
+    logic test_complete = 1'b0;
     logic signed [31:0] expected [0:15];
+    logic [31:0] expected_packed [0:7];
 
     systolic_accel_axil_axis dut (
         .aclk(clk), .aresetn(rst_n),
@@ -103,6 +105,19 @@ module tb_systolic_accel_axil_axis;
         expected[8]=-9;  expected[9]=10; expected[10]=11; expected[11]=-12;
         expected[12]=13; expected[13]=14; expected[14]=15; expected[15]=16;
 
+        // Batch-image mode internally multiplies each 4x4 INT8 tile by an
+        // identity matrix, adds back the image zero point (128), clamps to
+        // UINT8 and emits four packed rows per tile.  Two tiles are used so
+        // the test also proves that a page does not stop at the first tile.
+        expected_packed[0] = 32'h8483_7e81;
+        expected_packed[1] = 32'h8879_8685;
+        expected_packed[2] = 32'h748b_8a77;
+        expected_packed[3] = 32'h908f_8e8d;
+        expected_packed[4] = 32'ha4a3_a2a1;
+        expected_packed[5] = 32'ha8a7_a6a5;
+        expected_packed[6] = 32'hacab_aaa9;
+        expected_packed[7] = 32'hb0af_aead;
+
         repeat (8) @(posedge clk);
         rst_n = 1'b1;
         repeat (3) @(posedge clk);
@@ -153,8 +168,50 @@ module tb_systolic_accel_axil_axis;
         @(negedge clk);
         m_tready <= 1'b0;
 
+        // Reset the stream state and enable page-batch image mode.  The
+        // first tile deliberately has TLAST=0; only the eighth beat ends the
+        // page.  This is the optimized path used by the VC707 firmware.
+        axil_write(8'h84, 32'h0000_000f);
+        stream_word(32'h0403_fe01, 1'b0);
+        stream_word(32'h08f9_0605, 1'b0);
+        stream_word(32'hf40b_0af7, 1'b0);
+        stream_word(32'h100f_0e0d, 1'b0);
+        // Tile 2 is deliberately different from tile 1.  This catches a
+        // stale-DONE bug that would otherwise duplicate the previous tile.
+        stream_word(32'h2423_2221, 1'b0);
+        stream_word(32'h2827_2625, 1'b0);
+        stream_word(32'h2c2b_2a29, 1'b0);
+        stream_word(32'h302f_2e2d, 1'b1);
+
+        beat = 0;
+        while (beat < 8) begin
+            @(negedge clk);
+            m_tready <= (beat[1:0] != 2'b10);
+            if (m_tvalid && m_tready) begin
+                if (m_tdata !== expected_packed[beat]) begin
+                    $error("Batch result %0d: got %h expected %h",
+                           beat, m_tdata, expected_packed[beat]);
+                    errors = errors + 1;
+                end
+                if (m_tkeep !== 4'hf) begin
+                    $error("Batch result %0d has invalid TKEEP %h",
+                           beat, m_tkeep);
+                    errors = errors + 1;
+                end
+                if (m_tlast !== (beat == 7)) begin
+                    $error("Batch result %0d has incorrect TLAST=%b",
+                           beat, m_tlast);
+                    errors = errors + 1;
+                end
+                beat = beat + 1;
+            end
+        end
+        @(negedge clk);
+        m_tready <= 1'b0;
+
+        test_complete = 1'b1;
         if (errors == 0)
-            $display("SYSTOLIC AXI-STREAM SELF-CHECK PASSED: 8 input beats, 16 output beats, backpressure honored");
+            $display("SYSTOLIC AXI-STREAM SELF-CHECK PASSED: legacy and two-tile batch paths, backpressure honored");
         else
             $fatal(1, "SYSTOLIC AXI-STREAM SELF-CHECK FAILED: %0d errors", errors);
         $finish;
@@ -162,6 +219,7 @@ module tb_systolic_accel_axil_axis;
 
     initial begin
         #20000;
-        $fatal(1, "SYSTOLIC AXI-STREAM SELF-CHECK TIMEOUT");
+        if (!test_complete)
+            $fatal(1, "SYSTOLIC AXI-STREAM SELF-CHECK TIMEOUT");
     end
 endmodule

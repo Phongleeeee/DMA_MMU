@@ -1,7 +1,7 @@
-/* Multi-image UART <-> DMA/IOMMU <-> BRAM <-> systolic pipeline.
+/* Multi-image UART <-> DMA/IOMMU <-> DDR3 <-> systolic pipeline.
  *
  * The host uploads up to four grayscale frames without rebuilding the FPGA.
- * Images retain their original size up to 128x128.  The host pads each edge
+ * Images retain their original dimensions.  The host pads each edge
  * to a multiple of four and converts raster pixels to signed, centered 4x4
  * tiles.  Each real frame exercises all three DMA directions in Burst mode:
  *
@@ -11,14 +11,17 @@
  *   output slot -> M2S -> UART TX
  *
  * Packet protocol (all integers little-endian):
- *   host:   "UPL1", id:u32, orig_w:u16, orig_h:u16,
+ *   host:   "UPL2", id:u32, orig_w:u16, orig_h:u16,
  *                    pad_w:u16, pad_h:u16, len:u32, crc32:u32
- *   device: "RDY1", id:u32
- *   host:   len bytes of tiled/centered GRAY8 payload
- *   device: "ACK1", id:u32, status:u32
+ *   device: repeated "RDY2", id:u32, offset:u32, chunk_len:u32
+ *   host:   chunk_len bytes of tiled/centered GRAY8 payload per RDY2
+ *   device: "ACK2", id:u32, status:u32
  *   host:   "RUN1", count:u32
- *   device: "OUT1", same geometry, len:u32, crc32:u32,
- *                    len bytes of padded raster GRAY8, "PASS"
+ *   device: "OUT2", same geometry, len:u32, crc32:u32,
+ *                    len bytes of tiled/centered GRAY8, "PASS"
+ *   device: "PRF1", version:u32, dma_clock_hz:u32, mode:u32,
+ *                    record_count:u32, then three 12-u32 performance records
+ *                    (M2M, S2M, M2S)
  *   device: "DONE", count:u32
  */
 
@@ -34,21 +37,32 @@ using s32 = signed int;
 #define SOC_UART_DIVIDER 4u
 #endif
 
+// Select the DMA arbitration mode at firmware-build time.  Keeping this as a
+// build option lets the Burst, Cycle-Stealing and Transparent VC707 images use
+// exactly the same packet protocol and data-validation code.
+#ifndef SOC_DMA_MODE
+#define SOC_DMA_MODE 0u
+#endif
+
+static_assert(SOC_DMA_MODE <= 2u,
+              "SOC_DMA_MODE must be 0=BURST, 1=CYCLE_STEALING or 2=TRANSPARENT");
+
 namespace {
 
 constexpr u32 MAX_FRAMES       = 4u;
-constexpr u32 MAX_SIDE         = 128u;
-constexpr u32 SLOT_BYTES       = MAX_SIDE * MAX_SIDE; // 16 KiB
-constexpr u32 INPUT_BASE       = 0x00010000u;
-constexpr u32 OUTPUT_BASE      = 0x00020000u;
-constexpr u32 WORK_ADDR        = 0x00030000u;
+constexpr u32 PAGE_BYTES       = 4096u;
+constexpr u32 SLOT_BYTES       = 64u * 1024u * 1024u; // 64 MiB/frame
+constexpr u32 SLOT_STRIDE      = SLOT_BYTES;
+constexpr u32 INPUT_BASE       = 0x80000000u; // external VC707 DDR3
+constexpr u32 WORK_BASE        = 0x90000000u; // external VC707 DDR3
+constexpr u32 OUTPUT_BASE      = 0xa0000000u; // external VC707 DDR3
 constexpr u32 SCRATCH_ADDR     = 0x00034000u;
 constexpr u32 IDENTITY_ADDR    = 0x00035000u;
 
 constexpr u32 DMA_TYPE_M2M = 0u;
 constexpr u32 DMA_TYPE_S2M = 1u;
 constexpr u32 DMA_TYPE_M2S = 2u;
-constexpr u32 DMA_MODE_BURST = 0u;
+constexpr u32 DMA_MODE_SELECTED = SOC_DMA_MODE;
 constexpr u32 DMA_STATUS_DONE  = 1u << 1;
 constexpr u32 DMA_STATUS_FAULT = 1u << 2;
 
@@ -68,6 +82,24 @@ struct FrameInfo {
 FrameInfo frames[MAX_FRAMES];
 u32 last_dma_status;
 
+// Accumulated from real hardware counters.  One record is maintained for each
+// transfer direction so a single VC707 run reports M2M, S2M and M2S separately.
+struct PerfAggregate {
+    u32 commands;
+    u32 payload_bytes;
+    u32 command_cycles;
+    u32 src_bytes;
+    u32 src_span;
+    u32 dst_bytes;
+    u32 dst_span;
+    u32 axi_r_bytes;
+    u32 axi_r_cycles;
+    u32 axi_w_bytes;
+    u32 axi_w_cycles;
+};
+
+PerfAggregate perf[3];
+
 inline volatile u8* bytes_at(u32 address)
 {
     return reinterpret_cast<volatile u8*>(address);
@@ -78,8 +110,16 @@ inline volatile s32* words_at(u32 address)
     return reinterpret_cast<volatile s32*>(address);
 }
 
-inline u32 input_addr(u32 slot)  { return INPUT_BASE + slot * SLOT_BYTES; }
-inline u32 output_addr(u32 slot) { return OUTPUT_BASE + slot * SLOT_BYTES; }
+inline u32 input_addr(u32 slot)  { return INPUT_BASE + slot * SLOT_STRIDE; }
+inline u32 work_addr(u32 slot)   { return WORK_BASE + slot * SLOT_STRIDE; }
+inline u32 output_addr(u32 slot) { return OUTPUT_BASE + slot * SLOT_STRIDE; }
+
+inline u32 minimum_u32(u32 a, u32 b) { return a < b ? a : b; }
+
+inline u32 page_chunk(u32 address, u32 remaining)
+{
+    return minimum_u32(remaining, PAGE_BYTES - (address & (PAGE_BYTES - 1u)));
+}
 
 u32 multiply_u32(u32 a, u32 b)
 {
@@ -158,7 +198,7 @@ constexpr u32 tag4(char a, char b, char c, char d)
 // protocol marker without changing the packet format.
 u32 uart_get_command()
 {
-    const u32 upload = tag4('U', 'P', 'L', '1');
+    const u32 upload = tag4('U', 'P', 'L', '2');
     const u32 run    = tag4('R', 'U', 'N', '1');
     u32 window = 0u;
     for (;;) {
@@ -254,13 +294,37 @@ void finish_iommu_map(u32 next)
     IOMMU_TLB_CTRL = 1u;
 }
 
+bool prepare_iommu_transfer(u32 type, u32 source, u32 destination, u32 bytes)
+{
+    if (bytes == 0u)
+        return false;
+
+    clear_iommu();
+    u32 next = 0u;
+    if (type == DMA_TYPE_M2M) {
+        next = map_iommu_range(next, source, bytes, true, false);
+        next = map_iommu_range(next, destination, bytes, false, true);
+    } else if (type == DMA_TYPE_S2M) {
+        next = map_iommu_range(next, destination, bytes, false, true);
+    } else if (type == DMA_TYPE_M2S) {
+        next = map_iommu_range(next, source, bytes, true, false);
+    } else {
+        return false;
+    }
+    if (next > 16u)
+        return false;
+    finish_iommu_map(next);
+    return true;
+}
+
 u32 dma_config(u32 type)
 {
-    return (16u << 8) | (DMA_MODE_BURST << 2) | type;
+    return (16u << 8) | (DMA_MODE_SELECTED << 2) | type;
 }
 
 bool run_dma(u32 type, u32 source, u32 destination, u32 bytes)
 {
+    const u32 perf_seq_before = DMA_PERF_SEQ;
     last_dma_status = 0u;
     DMA_CONTROL      = 2u;
     DMA_SRC_VADDR    = source;
@@ -272,13 +336,83 @@ bool run_dma(u32 type, u32 source, u32 destination, u32 bytes)
         const u32 status = DMA_STATUS;
         if (status & DMA_STATUS_FAULT) {
             last_dma_status = status;
+            while (DMA_PERF_SEQ == perf_seq_before) { }
+            const u32 meta = DMA_PERF_META;
+            if ((meta & DMA_PERF_VALID) && DMA_PERF_TYPE(meta) == type) {
+                PerfAggregate& p = perf[type];
+                ++p.commands;
+                p.payload_bytes += DMA_PERF_LENGTH;
+                p.command_cycles += DMA_PERF_TOTAL_CYCLES;
+                p.src_bytes += DMA_PERF_SRC_BYTES;
+                p.src_span += DMA_PERF_SRC_SPAN;
+                p.dst_bytes += DMA_PERF_DST_BYTES;
+                p.dst_span += DMA_PERF_DST_SPAN;
+                p.axi_r_bytes += DMA_PERF_AXI_R_BYTES;
+                p.axi_r_cycles += DMA_PERF_AXI_R_CYCLES;
+                p.axi_w_bytes += DMA_PERF_AXI_W_BYTES;
+                p.axi_w_cycles += DMA_PERF_AXI_W_CYCLES;
+            }
             return false;
         }
         if (status & DMA_STATUS_DONE) {
             last_dma_status = status;
+            // Scheduler DONE may precede the final buffered M2S beat.  The
+            // hardware performance monitor increments SEQ only after its
+            // complete endpoint/AXI snapshot is ready.
+            while (DMA_PERF_SEQ == perf_seq_before) { }
+            const u32 meta = DMA_PERF_META;
+            if ((meta & DMA_PERF_VALID) && DMA_PERF_TYPE(meta) == type) {
+                PerfAggregate& p = perf[type];
+                ++p.commands;
+                p.payload_bytes += DMA_PERF_LENGTH;
+                p.command_cycles += DMA_PERF_TOTAL_CYCLES;
+                p.src_bytes += DMA_PERF_SRC_BYTES;
+                p.src_span += DMA_PERF_SRC_SPAN;
+                p.dst_bytes += DMA_PERF_DST_BYTES;
+                p.dst_span += DMA_PERF_DST_SPAN;
+                p.axi_r_bytes += DMA_PERF_AXI_R_BYTES;
+                p.axi_r_cycles += DMA_PERF_AXI_R_CYCLES;
+                p.axi_w_bytes += DMA_PERF_AXI_W_BYTES;
+                p.axi_w_cycles += DMA_PERF_AXI_W_CYCLES;
+            }
             return true;
         }
     }
+}
+
+void clear_perf()
+{
+    for (u32 type = 0u; type < 3u; ++type) {
+        u32* value = reinterpret_cast<u32*>(&perf[type]);
+        for (u32 i = 0u; i < sizeof(PerfAggregate) / sizeof(u32); ++i)
+            value[i] = 0u;
+    }
+}
+
+void send_perf_report()
+{
+    wait_uart_drain();
+    uart_write("PRF1", 4u);
+    uart_u32(1u);          // protocol version
+    uart_u32(150000000u);  // measured counters use the 150 MHz SoC clock
+    uart_u32(DMA_MODE_SELECTED);
+    uart_u32(3u);
+    for (u32 type = 0u; type < 3u; ++type) {
+        const PerfAggregate& p = perf[type];
+        uart_u32(type);
+        uart_u32(p.commands);
+        uart_u32(p.payload_bytes);
+        uart_u32(p.command_cycles);
+        uart_u32(p.src_bytes);
+        uart_u32(p.src_span);
+        uart_u32(p.dst_bytes);
+        uart_u32(p.dst_span);
+        uart_u32(p.axi_r_bytes);
+        uart_u32(p.axi_r_cycles);
+        uart_u32(p.axi_w_bytes);
+        uart_u32(p.axi_w_cycles);
+    }
+    wait_uart_drain();
 }
 
 void send_status(const char* tag, u32 id, u32 status)
@@ -303,113 +437,118 @@ bool receive_frame(u32 slot)
 
     const bool geometry_ok = frame.orig_w != 0u && frame.orig_h != 0u &&
         frame.orig_w <= frame.pad_w && frame.orig_h <= frame.pad_h &&
-        frame.pad_w <= MAX_SIDE && frame.pad_h <= MAX_SIDE &&
         (frame.pad_w & 3u) == 0u && (frame.pad_h & 3u) == 0u &&
         frame.length == multiply_u32(frame.pad_w, frame.pad_h) &&
+        frame.length != 0u && frame.length <= SLOT_BYTES &&
         (frame.length & 3u) == 0u;
     if (!geometry_ok) {
-        send_status("NAK1", frame.id, 1u);
+        send_status("NAK2", frame.id, 1u);
         return false;
     }
 
-    // Permit only the selected input slot as an IOMMU write destination.
-    clear_iommu();
-    const u32 next = map_iommu_range(0u, input_addr(slot), frame.length,
-                                     false, true);
-    finish_iommu_map(next);
+    // Transfer one page-bounded chunk at a time.  RDY2 is both flow control
+    // for the small UART FIFO and the guarantee that every IOMMU request
+    // remains within one 4 KiB page.
+    u32 offset = 0u;
+    while (offset < frame.length) {
+        const u32 destination = input_addr(slot) + offset;
+        const u32 chunk = page_chunk(destination, frame.length - offset);
+        if (!prepare_iommu_transfer(DMA_TYPE_S2M, 0u, destination, chunk)) {
+            send_status("NAK2", frame.id, 2u);
+            return false;
+        }
 
-    // CPU consumes headers; payload ownership now moves to UART AXI-Stream.
-    uart_write("RDY1", 4u);
-    uart_u32(frame.id);
-    wait_uart_drain();
-    UART_CONTROL = 3u;
-    const bool dma_ok = run_dma(DMA_TYPE_S2M, 0u, input_addr(slot),
-                                frame.length);
-    UART_CONTROL = 1u;
-    if (!dma_ok) {
-        // Return the complete sticky DMA status so simulation and the host
-        // can distinguish an IOMMU denial (0x2x/0x3x) from an AXI engine
-        // response error (0x4x..0x6x).  Bit 2 remains the fault indication.
-        send_status("NAK1", frame.id, last_dma_status);
-        return false;
+        wait_uart_drain();
+        uart_write("RDY2", 4u);
+        uart_u32(frame.id);
+        uart_u32(offset);
+        uart_u32(chunk);
+        wait_uart_drain();
+        UART_CONTROL = 3u;
+        const bool dma_ok = run_dma(DMA_TYPE_S2M, 0u, destination, chunk);
+        UART_CONTROL = 1u;
+        if (!dma_ok) {
+            send_status("NAK2", frame.id, last_dma_status);
+            return false;
+        }
+        offset += chunk;
     }
 
-    const u32 pages = (frame.length + 4095u) >> 12;
-    configure_cpu_window(input_addr(slot), pages, false);
     if (crc32(bytes_at(input_addr(slot)), frame.length) != frame.input_crc) {
-        send_status("NAK1", frame.id, 3u);
+        send_status("NAK2", frame.id, 3u);
         return false;
     }
-    send_status("ACK1", frame.id, 0u);
+    send_status("ACK2", frame.id, 0u);
     return true;
 }
 
-bool process_tile(u32 source, u32 output, u32 tile_index,
-                  u32 tile_row, u32 tile_col, u32 padded_width)
+// Process one page-sized block using the systolic accelerator's batch-image
+// datapath.  The accelerator generates the identity matrix internally and
+// packs/clamps all 4x4 results, so firmware no longer launches three DMA
+// commands and executes sixteen scalar clamp operations for every tile.
+bool process_page(u32 source, u32 output, u32 length)
 {
-    SYSTOLIC_STREAM_CTRL = SYSTOLIC_STREAM_SELECT |
-                           SYSTOLIC_STREAM_RESET_INPUT |
-                           SYSTOLIC_STREAM_CLEAR_ERROR;
-    if (!run_dma(DMA_TYPE_M2S, source + tile_index * 16u, 0u, 16u))
-        return false;
-    if (!run_dma(DMA_TYPE_M2S, IDENTITY_ADDR, 0u, 16u))
-        return false;
-    if (!run_dma(DMA_TYPE_S2M, 0u, SCRATCH_ADDR, 64u))
-        return false;
-    if (SYSTOLIC_STREAM_STATUS & SYSTOLIC_STREAM_ERROR)
+    if (length == 0u || length > PAGE_BYTES || (length & 15u) != 0u)
         return false;
 
-    volatile s32* scratch = words_at(SCRATCH_ADDR);
-    volatile u8* out = bytes_at(output);
-    for (u32 element = 0; element < 16u; ++element) {
-        s32 pixel = scratch[element] + 128;
-        if (pixel < 0) pixel = 0;
-        if (pixel > 255) pixel = 255;
-        const u32 row = tile_row * 4u + element / 4u;
-        const u32 col = tile_col * 4u + element % 4u;
-        out[multiply_u32(row, padded_width) + col] = static_cast<u8>(pixel);
-    }
-    return true;
+    if (!prepare_iommu_transfer(DMA_TYPE_M2S, source, 0u, length))
+        return false;
+
+    SYSTOLIC_STREAM_CTRL = SYSTOLIC_STREAM_SELECT |
+                           SYSTOLIC_STREAM_RESET_INPUT |
+                           SYSTOLIC_STREAM_CLEAR_ERROR |
+                           SYSTOLIC_STREAM_BATCH_IMAGE;
+    if (!run_dma(DMA_TYPE_M2S, source, 0u, length))
+        return false;
+
+    if (!prepare_iommu_transfer(DMA_TYPE_S2M, 0u, output, length))
+        return false;
+    if (!run_dma(DMA_TYPE_S2M, 0u, output, length))
+        return false;
+    return (SYSTOLIC_STREAM_STATUS & SYSTOLIC_STREAM_ERROR) == 0u;
 }
 
 bool process_and_send(u32 slot)
 {
     const FrameInfo& frame = frames[slot];
-    const u32 pages = (frame.length + 4095u) >> 12;
+    const u32 input = input_addr(slot);
+    const u32 work = work_addr(slot);
+    const u32 output = output_addr(slot);
 
-    // Actual M2M transfer: preserve uploaded slot and copy to shared work RAM.
-    clear_iommu();
-    u32 next = map_iommu_range(0u, input_addr(slot), frame.length, true, false);
-    next = map_iommu_range(next, WORK_ADDR, frame.length, false, true);
-    finish_iommu_map(next);
+    // Copy input to the frame's DDR3 work slot using page-bounded M2M
+    // commands.  This supports images much larger than the 16-entry IOMMU PT.
     SYSTOLIC_STREAM_CTRL = 0u;
-    if (!run_dma(DMA_TYPE_M2M, input_addr(slot), WORK_ADDR, frame.length))
-        return false;
-
-    // Processing uses M2S for A/B and S2M for every INT32 result tile.
-    clear_iommu();
-    next = map_iommu_range(0u, WORK_ADDR, frame.length, true, false);
-    next = map_iommu_range(next, IDENTITY_ADDR, 16u, true, false);
-    next = map_iommu_range(next, SCRATCH_ADDR, 64u, false, true);
-    finish_iommu_map(next);
-    configure_cpu_window(output_addr(slot), pages, true);
-    const u32 tile_rows = frame.pad_h >> 2;
-    const u32 tile_cols = frame.pad_w >> 2;
-    u32 tile = 0u;
-    for (u32 tile_row = 0; tile_row < tile_rows; ++tile_row) {
-        for (u32 tile_col = 0; tile_col < tile_cols; ++tile_col) {
-            if (!process_tile(WORK_ADDR, output_addr(slot), tile,
-                              tile_row, tile_col, frame.pad_w))
-                return false;
-            ++tile;
-        }
+    u32 offset = 0u;
+    while (offset < frame.length) {
+        u32 chunk = page_chunk(input + offset, frame.length - offset);
+        chunk = minimum_u32(chunk,
+                            page_chunk(work + offset, frame.length - offset));
+        if (!prepare_iommu_transfer(DMA_TYPE_M2M, input + offset,
+                                    work + offset, chunk) ||
+            !run_dma(DMA_TYPE_M2M, input + offset, work + offset, chunk))
+            return false;
+        offset += chunk;
     }
 
-    const u32 output_crc = crc32(bytes_at(output_addr(slot)), frame.length);
+    // Process complete page-bounded groups of 4x4 tiles.  This retains tile
+    // order while reducing the systolic DMA-command count by roughly 256x.
+    offset = 0u;
+    while (offset < frame.length) {
+        u32 chunk = page_chunk(work + offset, frame.length - offset);
+        chunk = minimum_u32(chunk,
+                            page_chunk(output + offset, frame.length - offset));
+        // Host padding guarantees 4x4 tiles (16 bytes), and page-aligned frame
+        // slots keep all intermediate chunks tile aligned.
+        if (!process_page(work + offset, output + offset, chunk))
+            return false;
+        offset += chunk;
+    }
+
+    const u32 output_crc = crc32(bytes_at(output), frame.length);
     SYSTOLIC_STREAM_CTRL = 0u;
     UART_CONTROL = 1u;
     wait_uart_drain();
-    uart_write("OUT1", 4u);
+    uart_write("OUT2", 4u);
     uart_u32(frame.id);
     uart_u16(frame.orig_w);
     uart_u16(frame.orig_h);
@@ -419,11 +558,15 @@ bool process_and_send(u32 slot)
     uart_u32(output_crc);
     wait_uart_drain();
 
-    clear_iommu();
-    next = map_iommu_range(0u, output_addr(slot), frame.length, true, false);
-    finish_iommu_map(next);
-    if (!run_dma(DMA_TYPE_M2S, output_addr(slot), 0u, frame.length))
-        return false;
+    offset = 0u;
+    while (offset < frame.length) {
+        const u32 source = output + offset;
+        const u32 chunk = page_chunk(source, frame.length - offset);
+        if (!prepare_iommu_transfer(DMA_TYPE_M2S, source, 0u, chunk) ||
+            !run_dma(DMA_TYPE_M2S, source, 0u, chunk))
+            return false;
+        offset += chunk;
+    }
     wait_uart_drain();
     uart_write("PASS", 4u);
     wait_uart_drain();
@@ -444,11 +587,14 @@ bool process_and_send(u32 slot)
     identity[5] = 1u;
     identity[10] = 1u;
     identity[15] = 1u;
-    configure_cpu_base();
+    // High DDR addresses bypass the CPU-side MMU.  Only the low-BRAM
+    // scratch page must be mapped here; the identity matrix is consumed by
+    // DMA after initialization and does not need a second CPU mapping.
+    configure_cpu_window(SCRATCH_ADDR, 1u, false);
     CPU_MMU_TLB_CTRL = CPU_MMU_TLB_INVALIDATE | CPU_MMU_CLEAR_STATS;
-    CPU_MMU_CONTROL = CPU_MMU_ENABLE;
 
     for (;;) {
+        clear_perf();
         uart_write("BCH1", 4u);
         uart_u32(MAX_FRAMES);
         wait_uart_drain();
@@ -456,14 +602,14 @@ bool process_and_send(u32 slot)
         u32 loaded = 0u;
         while (loaded < MAX_FRAMES) {
             const u32 command = uart_get_command();
-            if (command == tag4('U', 'P', 'L', '1')) {
+            if (command == tag4('U', 'P', 'L', '2')) {
                 if (receive_frame(loaded))
                     ++loaded;
             } else if (command == tag4('R', 'U', 'N', '1')) {
                 const u32 requested = uart_get_u32();
                 if (loaded != 0u && requested == loaded)
                     break;
-                send_status("NAK1", 0u, 4u);
+                send_status("NAK2", 0u, 4u);
             }
         }
 
@@ -473,6 +619,7 @@ bool process_and_send(u32 slot)
                 break;
             }
         }
+        send_perf_report();
         uart_write("DONE", 4u);
         uart_u32(loaded);
         wait_uart_drain();

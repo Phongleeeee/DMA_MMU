@@ -11,6 +11,7 @@
 // AXI4-Stream source/sink.
 module dma_mmu_picorv32_soc #(
     parameter int AXI_ADDR_WIDTH = 16,
+    parameter int BRAM_ADDR_WIDTH = AXI_ADDR_WIDTH,
     parameter int AXI_DATA_WIDTH = 32,
     parameter int DMA_AXI_ID_WIDTH = 4,
     parameter int UART_DEFAULT_DIV = 434,
@@ -25,7 +26,49 @@ module dma_mmu_picorv32_soc #(
     output logic dma_irq_o,
     output logic uart_irq_o,
     output logic [7:0] uart_tx_byte_o,
-    output logic uart_tx_byte_valid_o
+    output logic uart_tx_byte_valid_o,
+
+    // Second system-memory target.  On VC707 this is connected to the MIG
+    // DDR3 controller; simulations that only access low BRAM may leave it
+    // unconnected.  The address map is the upper half of AXI space (for the
+    // 32-bit board build: 0x8000_0000..0xBFFF_FFFF).
+    output logic [DMA_AXI_ID_WIDTH+1:0] ddr_m_axi_awid_o,
+    output logic [AXI_ADDR_WIDTH-1:0] ddr_m_axi_awaddr_o,
+    output logic [7:0] ddr_m_axi_awlen_o,
+    output logic [2:0] ddr_m_axi_awsize_o,
+    output logic [1:0] ddr_m_axi_awburst_o,
+    output logic ddr_m_axi_awlock_o,
+    output logic [3:0] ddr_m_axi_awcache_o,
+    output logic [2:0] ddr_m_axi_awprot_o,
+    output logic [3:0] ddr_m_axi_awqos_o,
+    output logic ddr_m_axi_awvalid_o,
+    input  logic ddr_m_axi_awready_i,
+    output logic [31:0] ddr_m_axi_wdata_o,
+    output logic [3:0] ddr_m_axi_wstrb_o,
+    output logic ddr_m_axi_wlast_o,
+    output logic ddr_m_axi_wvalid_o,
+    input  logic ddr_m_axi_wready_i,
+    input  logic [DMA_AXI_ID_WIDTH+1:0] ddr_m_axi_bid_i,
+    input  logic [1:0] ddr_m_axi_bresp_i,
+    input  logic ddr_m_axi_bvalid_i,
+    output logic ddr_m_axi_bready_o,
+    output logic [DMA_AXI_ID_WIDTH+1:0] ddr_m_axi_arid_o,
+    output logic [AXI_ADDR_WIDTH-1:0] ddr_m_axi_araddr_o,
+    output logic [7:0] ddr_m_axi_arlen_o,
+    output logic [2:0] ddr_m_axi_arsize_o,
+    output logic [1:0] ddr_m_axi_arburst_o,
+    output logic ddr_m_axi_arlock_o,
+    output logic [3:0] ddr_m_axi_arcache_o,
+    output logic [2:0] ddr_m_axi_arprot_o,
+    output logic [3:0] ddr_m_axi_arqos_o,
+    output logic ddr_m_axi_arvalid_o,
+    input  logic ddr_m_axi_arready_i,
+    input  logic [DMA_AXI_ID_WIDTH+1:0] ddr_m_axi_rid_i,
+    input  logic [31:0] ddr_m_axi_rdata_i,
+    input  logic [1:0] ddr_m_axi_rresp_i,
+    input  logic ddr_m_axi_rlast_i,
+    input  logic ddr_m_axi_rvalid_i,
+    output logic ddr_m_axi_rready_o
 );
 
     localparam int SYS_ID_WIDTH = DMA_AXI_ID_WIDTH + 1;
@@ -216,7 +259,10 @@ module dma_mmu_picorv32_soc #(
     wire systolic_axil_rvalid, systolic_axil_rready;
 
     picorv32_axil_router #(
-        .RAM_ADDR_WIDTH(AXI_ADDR_WIDTH),
+        // Only the low on-chip BRAM aperture uses this width.  External DDR
+        // is decoded separately by picorv32_axil_router at 0x8000_0000, so
+        // passing AXI_ADDR_WIDTH=32 here would form the illegal slice [31:32].
+        .RAM_ADDR_WIDTH(BRAM_ADDR_WIDTH),
         .PERIPH_ADDR_WIDTH(8)
     ) cpu_router_inst (
         .clk_i(clk_i), .rst_ni(rst_ni),
@@ -518,25 +564,35 @@ module dma_mmu_picorv32_soc #(
     assign dma_rlast = sys_s_rlast[1];
     assign dma_rid = sys_s_rid[2*SYS_ID_WIDTH-1:SYS_ID_WIDTH];
 
-    wire [MEM_ID_WIDTH-1:0] mem_awid, mem_bid, mem_arid, mem_rid;
-    wire [AXI_ADDR_WIDTH-1:0] mem_awaddr, mem_araddr;
-    wire [7:0] mem_awlen, mem_arlen;
-    wire [2:0] mem_awsize, mem_arsize;
-    wire [1:0] mem_awburst, mem_arburst;
-    wire mem_awlock, mem_arlock;
-    wire [3:0] mem_awcache, mem_arcache;
-    wire [2:0] mem_awprot, mem_arprot;
-    wire [3:0] mem_awqos, mem_arqos, mem_awregion, mem_arregion;
-    wire mem_awvalid, mem_awready;
-    wire [31:0] mem_wdata;
-    wire [3:0] mem_wstrb;
-    wire mem_wlast, mem_wvalid, mem_wready;
-    wire [1:0] mem_bresp;
-    wire mem_bvalid, mem_bready;
-    wire mem_arvalid, mem_arready;
-    wire [31:0] mem_rdata;
-    wire [1:0] mem_rresp;
-    wire mem_rlast, mem_rvalid, mem_rready;
+    // Two memory targets share the same CPU/DMA initiators:
+    //   target 0: low on-chip BRAM (firmware, stack, small buffers)
+    //   target 1: 0x8000_0000 DDR3 aperture on the VC707
+    // Keeping firmware in BRAM avoids a boot dependency on DDR calibration,
+    // while image payloads can use the complete off-chip DDR3 capacity.
+    localparam [AXI_ADDR_WIDTH-1:0] DDR_BASE_ADDR =
+        {2'b10, {(AXI_ADDR_WIDTH-2){1'b0}}};
+    localparam [31:0] BRAM_REGION_WIDTH = BRAM_ADDR_WIDTH;
+    localparam [31:0] DDR_REGION_WIDTH  = AXI_ADDR_WIDTH - 2;
+
+    wire [2*MEM_ID_WIDTH-1:0] mem_awid, mem_bid, mem_arid, mem_rid;
+    wire [2*AXI_ADDR_WIDTH-1:0] mem_awaddr, mem_araddr;
+    wire [15:0] mem_awlen, mem_arlen;
+    wire [5:0] mem_awsize, mem_arsize;
+    wire [3:0] mem_awburst, mem_arburst;
+    wire [1:0] mem_awlock, mem_arlock;
+    wire [7:0] mem_awcache, mem_arcache;
+    wire [5:0] mem_awprot, mem_arprot;
+    wire [7:0] mem_awqos, mem_arqos, mem_awregion, mem_arregion;
+    wire [1:0] mem_awvalid, mem_awready;
+    wire [63:0] mem_wdata;
+    wire [7:0] mem_wstrb;
+    wire [1:0] mem_wlast, mem_wvalid, mem_wready;
+    wire [3:0] mem_bresp;
+    wire [1:0] mem_bvalid, mem_bready;
+    wire [1:0] mem_arvalid, mem_arready;
+    wire [63:0] mem_rdata;
+    wire [3:0] mem_rresp;
+    wire [1:0] mem_rlast, mem_rvalid, mem_rready;
 
     // Use the full crossbar here instead of axi_interconnect.  The latter has
     // one combined transaction state machine: if it accepts a CDMA write
@@ -544,15 +600,16 @@ module dma_mmu_picorv32_soc #(
     // CDMA needs to produce that WDATA.  Independent read/write arbitration
     // avoids that legal AXI AW-before-W deadlock.
     axi_crossbar #(
-        .S_COUNT(2), .M_COUNT(1),
+        .S_COUNT(2), .M_COUNT(2),
         .DATA_WIDTH(32), .ADDR_WIDTH(AXI_ADDR_WIDTH),
         .STRB_WIDTH(4),
         .S_ID_WIDTH(SYS_ID_WIDTH), .M_ID_WIDTH(MEM_ID_WIDTH),
         .S_THREADS({2{32'd2}}), .S_ACCEPT({2{32'd4}}),
-        .M_REGIONS(1), .M_ISSUE(32'd8),
-        .M_BASE_ADDR({AXI_ADDR_WIDTH{1'b0}}),
-        .M_ADDR_WIDTH(AXI_ADDR_WIDTH),
-        .M_CONNECT_READ(2'b11), .M_CONNECT_WRITE(2'b11)
+        .M_REGIONS(1), .M_ISSUE({2{32'd8}}),
+        .M_BASE_ADDR({DDR_BASE_ADDR, {AXI_ADDR_WIDTH{1'b0}}}),
+        .M_ADDR_WIDTH({DDR_REGION_WIDTH, BRAM_REGION_WIDTH}),
+        .M_CONNECT_READ({2'b11, 2'b11}),
+        .M_CONNECT_WRITE({2'b11, 2'b11})
     ) system_axi_crossbar (
         .clk(clk_i), .rst(rst),
         .s_axi_awid({dma_awid, {SYS_ID_WIDTH{1'b0}}}),
@@ -616,30 +673,74 @@ module dma_mmu_picorv32_soc #(
         .m_axi_rready(mem_rready)
     );
 
+    // Export target 1 to the board DDR3 adapter.  The crossbar adds the
+    // CPU-vs-DMA routing bit, therefore the external AXI ID is six bits for
+    // the default four-bit DMA engine ID.
+    assign ddr_m_axi_awid_o    = mem_awid[2*MEM_ID_WIDTH-1:MEM_ID_WIDTH];
+    assign ddr_m_axi_awaddr_o  = mem_awaddr[2*AXI_ADDR_WIDTH-1:AXI_ADDR_WIDTH];
+    assign ddr_m_axi_awlen_o   = mem_awlen[15:8];
+    assign ddr_m_axi_awsize_o  = mem_awsize[5:3];
+    assign ddr_m_axi_awburst_o = mem_awburst[3:2];
+    assign ddr_m_axi_awlock_o  = mem_awlock[1];
+    assign ddr_m_axi_awcache_o = mem_awcache[7:4];
+    assign ddr_m_axi_awprot_o  = mem_awprot[5:3];
+    assign ddr_m_axi_awqos_o   = mem_awqos[7:4];
+    assign ddr_m_axi_awvalid_o = mem_awvalid[1];
+    assign mem_awready[1]      = ddr_m_axi_awready_i;
+    assign ddr_m_axi_wdata_o   = mem_wdata[63:32];
+    assign ddr_m_axi_wstrb_o   = mem_wstrb[7:4];
+    assign ddr_m_axi_wlast_o   = mem_wlast[1];
+    assign ddr_m_axi_wvalid_o  = mem_wvalid[1];
+    assign mem_wready[1]       = ddr_m_axi_wready_i;
+    assign mem_bid[2*MEM_ID_WIDTH-1:MEM_ID_WIDTH] = ddr_m_axi_bid_i;
+    assign mem_bresp[3:2]      = ddr_m_axi_bresp_i;
+    assign mem_bvalid[1]       = ddr_m_axi_bvalid_i;
+    assign ddr_m_axi_bready_o  = mem_bready[1];
+    assign ddr_m_axi_arid_o    = mem_arid[2*MEM_ID_WIDTH-1:MEM_ID_WIDTH];
+    assign ddr_m_axi_araddr_o  = mem_araddr[2*AXI_ADDR_WIDTH-1:AXI_ADDR_WIDTH];
+    assign ddr_m_axi_arlen_o   = mem_arlen[15:8];
+    assign ddr_m_axi_arsize_o  = mem_arsize[5:3];
+    assign ddr_m_axi_arburst_o = mem_arburst[3:2];
+    assign ddr_m_axi_arlock_o  = mem_arlock[1];
+    assign ddr_m_axi_arcache_o = mem_arcache[7:4];
+    assign ddr_m_axi_arprot_o  = mem_arprot[5:3];
+    assign ddr_m_axi_arqos_o   = mem_arqos[7:4];
+    assign ddr_m_axi_arvalid_o = mem_arvalid[1];
+    assign mem_arready[1]      = ddr_m_axi_arready_i;
+    assign mem_rid[2*MEM_ID_WIDTH-1:MEM_ID_WIDTH] = ddr_m_axi_rid_i;
+    assign mem_rdata[63:32]    = ddr_m_axi_rdata_i;
+    assign mem_rresp[3:2]      = ddr_m_axi_rresp_i;
+    assign mem_rlast[1]        = ddr_m_axi_rlast_i;
+    assign mem_rvalid[1]       = ddr_m_axi_rvalid_i;
+    assign ddr_m_axi_rready_o  = mem_rready[1];
+
     axi_ram #(
-        .DATA_WIDTH(32), .ADDR_WIDTH(AXI_ADDR_WIDTH),
+        .DATA_WIDTH(32), .ADDR_WIDTH(BRAM_ADDR_WIDTH),
         .STRB_WIDTH(4), .ID_WIDTH(MEM_ID_WIDTH),
         .PIPELINE_OUTPUT(1), .INIT_FILE(MEM_INIT_FILE)
     ) system_ram_inst (
         .clk(clk_i), .rst(rst),
-        .s_axi_awid(mem_awid), .s_axi_awaddr(mem_awaddr),
-        .s_axi_awlen(mem_awlen), .s_axi_awsize(mem_awsize),
-        .s_axi_awburst(mem_awburst), .s_axi_awlock(mem_awlock),
-        .s_axi_awcache(mem_awcache), .s_axi_awprot(mem_awprot),
-        .s_axi_awvalid(mem_awvalid), .s_axi_awready(mem_awready),
-        .s_axi_wdata(mem_wdata), .s_axi_wstrb(mem_wstrb),
-        .s_axi_wlast(mem_wlast), .s_axi_wvalid(mem_wvalid),
-        .s_axi_wready(mem_wready), .s_axi_bid(mem_bid),
-        .s_axi_bresp(mem_bresp), .s_axi_bvalid(mem_bvalid),
-        .s_axi_bready(mem_bready), .s_axi_arid(mem_arid),
-        .s_axi_araddr(mem_araddr), .s_axi_arlen(mem_arlen),
-        .s_axi_arsize(mem_arsize), .s_axi_arburst(mem_arburst),
-        .s_axi_arlock(mem_arlock), .s_axi_arcache(mem_arcache),
-        .s_axi_arprot(mem_arprot), .s_axi_arvalid(mem_arvalid),
-        .s_axi_arready(mem_arready), .s_axi_rid(mem_rid),
-        .s_axi_rdata(mem_rdata), .s_axi_rresp(mem_rresp),
-        .s_axi_rlast(mem_rlast), .s_axi_rvalid(mem_rvalid),
-        .s_axi_rready(mem_rready)
+        .s_axi_awid(mem_awid[MEM_ID_WIDTH-1:0]),
+        .s_axi_awaddr(mem_awaddr[BRAM_ADDR_WIDTH-1:0]),
+        .s_axi_awlen(mem_awlen[7:0]), .s_axi_awsize(mem_awsize[2:0]),
+        .s_axi_awburst(mem_awburst[1:0]), .s_axi_awlock(mem_awlock[0]),
+        .s_axi_awcache(mem_awcache[3:0]), .s_axi_awprot(mem_awprot[2:0]),
+        .s_axi_awvalid(mem_awvalid[0]), .s_axi_awready(mem_awready[0]),
+        .s_axi_wdata(mem_wdata[31:0]), .s_axi_wstrb(mem_wstrb[3:0]),
+        .s_axi_wlast(mem_wlast[0]), .s_axi_wvalid(mem_wvalid[0]),
+        .s_axi_wready(mem_wready[0]), .s_axi_bid(mem_bid[MEM_ID_WIDTH-1:0]),
+        .s_axi_bresp(mem_bresp[1:0]), .s_axi_bvalid(mem_bvalid[0]),
+        .s_axi_bready(mem_bready[0]),
+        .s_axi_arid(mem_arid[MEM_ID_WIDTH-1:0]),
+        .s_axi_araddr(mem_araddr[BRAM_ADDR_WIDTH-1:0]),
+        .s_axi_arlen(mem_arlen[7:0]), .s_axi_arsize(mem_arsize[2:0]),
+        .s_axi_arburst(mem_arburst[1:0]), .s_axi_arlock(mem_arlock[0]),
+        .s_axi_arcache(mem_arcache[3:0]), .s_axi_arprot(mem_arprot[2:0]),
+        .s_axi_arvalid(mem_arvalid[0]), .s_axi_arready(mem_arready[0]),
+        .s_axi_rid(mem_rid[MEM_ID_WIDTH-1:0]),
+        .s_axi_rdata(mem_rdata[31:0]), .s_axi_rresp(mem_rresp[1:0]),
+        .s_axi_rlast(mem_rlast[0]), .s_axi_rvalid(mem_rvalid[0]),
+        .s_axi_rready(mem_rready[0])
     );
 
     logic _unused;

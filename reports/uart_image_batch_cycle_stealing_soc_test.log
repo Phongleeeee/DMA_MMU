@@ -1,0 +1,17 @@
+UPLOAD PASS frame=101 original=7x5 padded=8x8 bytes=64 crc=e8c056ee
+UPLOAD PASS frame=202 original=8x8 padded=8x8 bytes=64 crc=977abb44
+OUTPUT PASS frame=101 original=7x5 bytes=64 crc=7dc247c8
+OUTPUT PASS frame=202 original=8x8 bytes=64 crc=0278aa62
+PERF type=0 commands=2 payload=128 command_cycles=1042 src=128/962 dst=128/962 axi_r=128/974 axi_w=128/994
+PERF type=1 commands=4 payload=256 command_cycles=43196 src=256/41554 dst=256/41554 axi_r=0/0 axi_w=256/41574
+PERF type=2 commands=4 payload=256 command_cycles=40974 src=256/1264 dst=256/40876 axi_r=256/1288 axi_w=0/0
+UPLOAD PASS frame=303 original=7x5 padded=8x8 bytes=64 crc=e8c056ee
+OUTPUT PASS frame=303 original=7x5 bytes=64 crc=7dc247c8
+PERF type=0 commands=1 payload=64 command_cycles=521 src=64/481 dst=64/481 axi_r=64/487 axi_w=64/497
+PERF type=1 commands=2 payload=128 command_cycles=21598 src=128/20777 dst=128/20777 axi_r=0/0 axi_w=128/20787
+PERF type=2 commands=2 payload=128 command_cycles=20487 src=128/632 dst=128/20438 axi_r=128/644 axi_w=0/0
+SECOND BATCH RESYNC PASS: ignored injected byte 00 before UPL2
+MULTI-IMAGE UART/DMA/SYSTOLIC SOC TEST PASSED
+Frames=2; UART RX -> DMA S2M -> RAM -> DMA M2M -> RAM
+RAM -> DMA M2S -> Systolic -> DMA S2M -> RAM -> DMA M2S -> UART TX
+DMA directions exercised: S2M, M2M, M2S; image mode: CYCLE-STEALING

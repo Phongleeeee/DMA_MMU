@@ -7,7 +7,7 @@ if errorlevel 1 (
   python -m pip install pyserial Pillow
   if errorlevel 1 goto :fail
 )
-python firmware\tools\uart_multi_image_app.py COM5 --baud 115200 --input-dir firmware\images\uart_batch_input --output-dir reports\uart_batch_output
+python firmware\tools\uart_multi_image_app.py COM5 --baud 921600 --input-dir firmware\images\uart_batch_input --output-dir reports\uart_batch_output
 if errorlevel 1 goto :fail
 pause
 exit /b 0

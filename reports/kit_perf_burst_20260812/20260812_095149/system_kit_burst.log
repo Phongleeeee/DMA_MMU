@@ -1,0 +1,15 @@
+VC707 WHOLE-SYSTEM THROUGHPUT (REAL BOARD RUN)
+scenario=burst
+dma_clock_hz=150000000
+DMA command rows include scheduler, IOMMU and AXI protocol latency.
+Hardware formula: speed_MB_s = payload_bytes * clock_hz / command_cycles / 1e6
+Host formula: speed_MB_s = payload_bytes / elapsed_seconds / 1e6
+type commands payload_bytes command_cycles hardware_MB_s
+M2M 10 97792 72066 203.547
+S2M 6122 488960 1272685069 0.058
+M2S 12234 293376 1273053348 0.035
+
+PC-to-kit UART end-to-end measurements:
+S2M_UPLOAD bytes=97792 elapsed_ms=9344.364 speed_MB_s=0.010465
+M2S_DOWNLOAD bytes=97792 elapsed_ms=10537.530 speed_MB_s=0.009280
+BATCH_TOTAL payload_bytes=195584 elapsed_ms=19900.233 speed_MB_s=0.009828

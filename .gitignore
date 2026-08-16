@@ -1,10 +1,16 @@
 # Vivado generated project data
 .Xil/
 .vivado_user/
+.vivado_bd_user/
 build/vivado/
 vivado_unified_project/
 archive/
 xsim.dir/
+
+# Root-level generated Vivado projects, generated IP and local report exports
+/build/
+/ip/
+/outputs/
 
 # Vivado generated directories (wherever they appear)
 *.cache/
@@ -52,6 +58,12 @@ firmware/images/uart_batch_input/*
 !firmware/images/uart_batch_input/README.txt
 firmware/images/uart_batch_128/
 reports/uart_batch_output/
+/firmware/images/input/
+/firmware/images/input_moi_01/
+/firmware/images/uart_batch_input.zip
+/reports/input_*_output/
+/reports/uart_batch_output_*/
+/reports/kit_perf_*/
 
 # Firmware compiler intermediates; keep firmware/build/soc_demo.hex
 firmware/build/*.elf

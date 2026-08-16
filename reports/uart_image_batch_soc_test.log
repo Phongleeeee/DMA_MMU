@@ -1,11 +1,17 @@
 UPLOAD PASS frame=101 original=7x5 padded=8x8 bytes=64 crc=e8c056ee
 UPLOAD PASS frame=202 original=8x8 padded=8x8 bytes=64 crc=977abb44
-OUTPUT PASS frame=101 original=7x5 bytes=64 crc=42014aa9
-OUTPUT PASS frame=202 original=8x8 bytes=64 crc=5ea23c4b
+OUTPUT PASS frame=101 original=7x5 bytes=64 crc=7dc247c8
+OUTPUT PASS frame=202 original=8x8 bytes=64 crc=0278aa62
+PERF type=0 commands=2 payload=128 command_cycles=1058 src=128/978 dst=128/978 axi_r=128/990 axi_w=128/1010
+PERF type=1 commands=4 payload=256 command_cycles=43424 src=256/41782 dst=256/41782 axi_r=0/0 axi_w=256/41802
+PERF type=2 commands=4 payload=256 command_cycles=41202 src=256/1720 dst=256/41104 axi_r=256/1744 axi_w=0/0
 UPLOAD PASS frame=303 original=7x5 padded=8x8 bytes=64 crc=e8c056ee
-OUTPUT PASS frame=303 original=7x5 bytes=64 crc=42014aa9
-SECOND BATCH RESYNC PASS: ignored injected byte 00 before UPL1
+OUTPUT PASS frame=303 original=7x5 bytes=64 crc=7dc247c8
+PERF type=0 commands=1 payload=64 command_cycles=529 src=64/489 dst=64/489 axi_r=64/495 axi_w=64/505
+PERF type=1 commands=2 payload=128 command_cycles=21712 src=128/20891 dst=128/20891 axi_r=0/0 axi_w=128/20901
+PERF type=2 commands=2 payload=128 command_cycles=20601 src=128/860 dst=128/20552 axi_r=128/872 axi_w=0/0
+SECOND BATCH RESYNC PASS: ignored injected byte 00 before UPL2
 MULTI-IMAGE UART/DMA/SYSTOLIC SOC TEST PASSED
 Frames=2; UART RX -> DMA S2M -> RAM -> DMA M2M -> RAM
 RAM -> DMA M2S -> Systolic -> DMA S2M -> RAM -> DMA M2S -> UART TX
-DMA directions exercised: S2M, M2M, M2S; image mode: BURST
+DMA directions exercised: S2M, M2M, M2S; image mode: TRANSPARENT

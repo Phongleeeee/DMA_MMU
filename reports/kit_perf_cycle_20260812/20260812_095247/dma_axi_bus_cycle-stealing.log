@@ -1,0 +1,13 @@
+VC707 DMA OVER AXI4-FULL THROUGHPUT (MEASURED HANDSHAKES)
+scenario=cycle-stealing
+dma_clock_hz=150000000
+speed_MB_s = bytes * clock_hz / cycles / 1e6
+Read cycles span first AR handshake through last R handshake.
+Write cycles span first AW handshake through B response handshake.
+type commands bytes cycles speed_MB_s channel
+M2M 10 97792 782256 18.752 READ
+M2M 10 97792 782356 18.750 WRITE
+S2M 6122 0 0 0.000 READ
+S2M 6122 488960 1273134373 0.058 WRITE
+M2S 12234 293376 1264179492 0.035 READ
+M2S 12234 0 0 0.000 WRITE

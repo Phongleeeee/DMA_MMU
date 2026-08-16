@@ -88,3 +88,42 @@ Each output is stored below `reports\uart_batch_output\<timestamp>`:
 
 Vivado simulation does not require a paid device synthesis license.  Creating
 the VC707 bitstream requires a valid Vivado license covering `xc7vx485t`.
+
+## VC707 tests for the three DMA modes
+
+The image pipeline is identical in all three tests.  Only the DMA scheduling
+mode encoded in every real descriptor changes.  Therefore the returned image
+and CRC must remain identical, while the transfer timing is allowed to change.
+
+| Test | DMA mode field | Required bitstream | Host launcher | Result directory |
+|---|---:|---|---|---|
+| Burst reference | `0` | `bitstream\DMA_IOMMU_PicoRV32_VC707_UART_Image_Batch.bit` | `RUN_UART_IMAGE_BATCH_COM5.cmd` | `reports\uart_batch_output` |
+| Cycle-Stealing | `1` | `bitstream\DMA_IOMMU_PicoRV32_VC707_UART_Image_Batch_CycleStealing.bit` | `RUN_UART_IMAGE_BATCH_CYCLE_COM5.cmd` | `reports\uart_batch_output_cycle` |
+| Transparent | `2` | `bitstream\DMA_IOMMU_PicoRV32_VC707_UART_Image_Batch_Transparent.bit` | `RUN_UART_IMAGE_BATCH_TRANSPARENT_COM5.cmd` | `reports\uart_batch_output_transparent` |
+
+### Cycle-Stealing board scenario
+
+For each image, UART RX supplies the real payload to DMA.  Each DMA engine
+performs one transfer unit and then releases its scheduling opportunity before
+continuing.  The test covers UART-to-RAM, RAM-to-RAM, RAM-to-systolic,
+systolic-to-RAM and RAM-to-UART.  PASS requires the returned output length and
+CRC32 to match the values produced from the bytes actually received by the PC.
+
+### Transparent board scenario
+
+The same end-to-end image path is used, but a DMA transfer unit is issued only
+when `cpu_bus_idle` is asserted.  CPU accesses pause DMA progress; idle gaps let
+DMA continue.  This normally has the longest and most variable completion time.
+PASS still requires the returned image and CRC32 to be identical to the Burst
+reference.
+
+Because the firmware HEX is initialized into FPGA BRAM, changing the selected
+mode requires programming the matching `.bit` file.  It is not enough to run a
+different host launcher with the old bitstream.  Every launcher writes a
+`scenario.txt` file next to its PNG/BIN/HEX/TXT artifacts so the tested mode is
+recorded with the result.
+
+The same timestamped directory contains three hardware performance logs for
+the DMA endpoints, AXI4-Full bus and complete VC707 system. See
+`docs/VC707_DMA_PERFORMANCE_LOGS.md` for formulas, file names and exact board
+commands.

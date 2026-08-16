@@ -14,10 +14,10 @@ if errorlevel 1 goto :fail_pop
 if errorlevel 1 goto :fail_pop
 popd
 
-"%VIVADO%" -mode batch -source "%ROOT%scripts\create_vc707_uart_image_batch_project.tcl" -tclargs vc707_uart_image_batch
+call "%VIVADO%" -mode batch -source "%ROOT%scripts\create_vc707_uart_image_batch_project.tcl" -tclargs vc707_uart_image_batch
 if errorlevel 1 goto :fail
 
-"%VIVADO%" -mode batch -source "%ROOT%scripts\run_vc707_uart_image_batch_implementation.tcl" -tclargs vc707_uart_image_batch
+call "%VIVADO%" -mode batch -source "%ROOT%scripts\run_vc707_uart_image_batch_implementation.tcl" -tclargs vc707_uart_image_batch
 if errorlevel 1 (
   echo ERROR: bitstream build failed. Check the Vivado log and VC707 license.
   pause
